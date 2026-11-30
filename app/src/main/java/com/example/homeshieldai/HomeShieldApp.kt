@@ -68,7 +68,7 @@ val destinos = listOf(
 )
 
 @Composable
-fun HomeShieldApp() {
+fun HomeShieldApp(destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val estado: EstadoSistema = viewModel(
         factory = object : ViewModelProvider.Factory {
@@ -92,7 +92,7 @@ fun HomeShieldApp() {
             val uid = estado.uidActual
             var vista by remember(uid) { mutableStateOf(bienvenidaVista(context, uid)) }
             if (vista) {
-                AppPrincipal(estado)
+                AppPrincipal(estado, destino, onDestinoAtendido)
             } else {
                 PantallaBienvenida(estado) {
                     marcarBienvenidaVista(context, uid)
@@ -114,10 +114,18 @@ private fun MarcoDetalle(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppPrincipal(estado: EstadoSistema) {
+fun AppPrincipal(estado: EstadoSistema, destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { destinos.size })
+    LaunchedEffect(destino) {
+        val i = destinos.indexOfFirst { it.ruta == destino }
+        if (i >= 0) {
+            navController.popBackStack("principal", false)
+            pagerState.scrollToPage(i)
+            onDestinoAtendido()
+        }
+    }
 
     val context = LocalContext.current
     val lanzadorPermiso = rememberLauncherForActivityResult(
@@ -142,17 +150,24 @@ fun AppPrincipal(estado: EstadoSistema) {
 
     LaunchedEffect(Unit) {
         val appContext = context.applicationContext
-        var ultimoEstado = -1
+        var ultimaFirma = -1
         var ultimaActualizacion = 0L
         while (true) {
+            val comandos = tomarComandos(appContext)
+            comandos.forEach { estado.aplicarComando(it) }
             estado.tick()
+
             val codigo = when {
                 estado.emergencia -> 2
                 !estado.dispositivoConectado -> 1
                 else -> 0
             }
+            val listos = estado.dispositivos.filter { it.configurado }
+            val firma = codigo * 100_000 +
+                    (listos.map { it.id to it.encendido }.hashCode() and 0xFFFF)
             val ahoraMs = System.currentTimeMillis()
-            if (codigo != ultimoEstado || ahoraMs - ultimaActualizacion > 30_000L) {
+
+            if (firma != ultimaFirma || ahoraMs - ultimaActualizacion > 30_000L || comandos.isNotEmpty()) {
                 guardarDatosWidget(
                     appContext,
                     DatosWidget(
@@ -163,11 +178,12 @@ fun AppPrincipal(estado: EstadoSistema) {
                         hogar = estado.nombreHogar,
                         ts = ahoraMs,
                         gastoMes = estado.gastoMes,
-                        presupuesto = estado.presupuesto
+                        presupuesto = estado.presupuesto,
+                        dispositivos = listos.map { DispWidget(it.id, it.nombre, it.encendido) }
                     )
                 )
                 HomeShieldWidget().updateAll(appContext)
-                ultimoEstado = codigo
+                ultimaFirma = firma
                 ultimaActualizacion = ahoraMs
             }
             delay(2000)

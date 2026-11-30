@@ -311,16 +311,23 @@ class EstadoSistema : ViewModel() {
     }
 
     // ---------- Control de dispositivos ----------
-    fun alternarDispositivo(d: Dispositivo, encender: Boolean) {
+    fun alternarDispositivo(d: Dispositivo, encender: Boolean, origen: String = "la app") {
         if (!d.configurado) return
         if (emergencia || !dispositivoConectado) return
         d.encendido = encender
         if (!encender) d.apagarEnMs = 0L
         agregarAlerta(
             if (encender) "${d.nombre} encendido" else "${d.nombre} apagado",
-            if (encender) "Encendiste ${d.nombre} desde la app." else "Apagaste ${d.nombre} desde la app.",
+            if (encender) "Encendiste ${d.nombre} desde $origen." else "Apagaste ${d.nombre} desde $origen.",
             Categoria.GENERAL, Tono.INFO, Icons.Filled.Info
         )
+    }
+
+    fun aplicarComando(c: Comando) {
+        when (c.tipo) {
+            "toggle" -> dispositivo(c.id)?.let { alternarDispositivo(it, c.encender, "el widget") }
+            "todo_off" -> apagarTodo()
+        }
     }
 
     fun apagarTodo() {
