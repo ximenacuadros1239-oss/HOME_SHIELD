@@ -35,6 +35,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import androidx.lifecycle.ViewModel
 import com.example.homeshieldai.data.FuenteDatos
+import com.example.homeshieldai.data.remote.model.HomeShieldResponse
+import com.example.homeshieldai.data.remote.model.AnomaliaDto
+import com.example.homeshieldai.data.remote.model.PrediccionDto
+import com.example.homeshieldai.viewmodel.HomeShieldUiState
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -88,6 +92,44 @@ class EstadoSistema : ViewModel() {
     var dispositivoConectado by mutableStateOf(true)
     var ahora by mutableLongStateOf(System.currentTimeMillis())
     var errorSync by mutableStateOf<String?>(null)
+    var cargandoMediciones by mutableStateOf(false)
+        private set
+
+    var medicionesDisponibles by mutableStateOf(false)
+        private set
+
+    var consumoSimulado by mutableStateOf(true)
+        private set
+
+    var ultimaActualizacionServidor by mutableStateOf<String?>(null)
+        private set
+
+    var ultimaConsultaServidor by mutableStateOf<Long?>(null)
+        private set
+
+    var energiaAcumuladaServidor by mutableStateOf<Double?>(null)
+        private set
+
+    var costoAcumuladoServidor by mutableStateOf<Double?>(null)
+        private set
+
+    var estadoServidor by mutableStateOf<String?>(null)
+        private set
+
+    var estadoReleServidor by mutableStateOf<String?>(null)
+        private set
+
+    var anomaliaServidor by mutableStateOf<AnomaliaDto?>(null)
+        private set
+
+    var prediccionServidor by mutableStateOf<PrediccionDto?>(null)
+        private set
+
+    private var ultimaLecturaRegistrada: String? = null
+
+    val datosHistoricos: Boolean
+        get() = medicionesDisponibles && !dispositivoConectado
+
     private var alertaTempActiva = false
     private var avisoPres80 = false
     private var avisoPres100 = false
@@ -258,6 +300,160 @@ class EstadoSistema : ViewModel() {
 
         dispositivoConectado = false
         errorSync = null
+    }
+
+    fun limpiarMedicionesServidor() {
+
+        tempSala = 0f
+        tempTablero = 0f
+        voltaje = 0f
+        corriente = 0f
+        potencia = 0f
+
+        energiaHoy = 0f
+        energiaMesPrevio = 0f
+
+        energiaAcumuladaServidor = null
+        costoAcumuladoServidor = null
+
+        emergencia = false
+        rearmePendiente = false
+        dispositivoConectado = false
+
+        medicionesDisponibles = false
+        consumoSimulado = true
+
+        ultimaActualizacionServidor = null
+        ultimaConsultaServidor = null
+        ultimaLecturaRegistrada = null
+
+        estadoServidor = null
+        estadoReleServidor = null
+
+        anomaliaServidor = null
+        prediccionServidor = null
+
+        cargandoMediciones = false
+        errorSync = null
+
+        histSala.clear()
+        histTablero.clear()
+        histPotencia.clear()
+        alertas.clear()
+    }
+
+    fun aplicarMedicionesServidor(respuesta: HomeShieldResponse) {
+
+        if (!respuesta.success || !respuesta.disponible) return
+
+        val datos = respuesta.datos ?: return
+
+        if (modoDemostracion) {
+            cambiarFuenteDatos(FuenteDatos.SERVIDOR)
+            limpiarMedicionesServidor()
+        }
+
+        datos.ambiente?.let {
+            tempSala = it.toFloat()
+        }
+
+        datos.tablero?.let {
+            tempTablero = it.toFloat()
+        }
+
+        datos.voltaje?.let {
+            voltaje = it.toFloat()
+        }
+
+        datos.corriente?.let {
+            corriente = it.toFloat()
+        }
+
+        datos.potencia?.let {
+            potencia = it.toFloat()
+        }
+
+        energiaAcumuladaServidor = datos.energia
+
+        costoAcumuladoServidor = datos.costo
+
+        estadoServidor = datos.estado
+
+        estadoReleServidor = datos.rele
+
+        dispositivoConectado = datos.conexion.equals(
+            "ONLINE",
+            ignoreCase = true
+        )
+
+        consumoSimulado = datos.consumoSimulado
+            ?: !datos.modo.equals("CONSUMO_REAL", ignoreCase = true)
+
+        ultimaActualizacionServidor =
+            datos.ultimaActualizacion ?: respuesta.fecha
+
+        anomaliaServidor = respuesta.anomalias
+
+        prediccionServidor = respuesta.predicciones
+
+        medicionesDisponibles =
+            datos.ambiente != null && datos.tablero != null
+
+        val fechaLectura = ultimaActualizacionServidor
+
+        if (
+            fechaLectura != null &&
+            fechaLectura != ultimaLecturaRegistrada
+        ) {
+
+            fun agregarMedicion(
+                lista: MutableList<Float>,
+                valor: Double?
+            ) {
+                if (valor == null || !valor.isFinite()) return
+
+                lista.add(valor.toFloat())
+
+                if (lista.size > 60) {
+                    lista.removeAt(0)
+                }
+            }
+
+            agregarMedicion(histSala, datos.ambiente)
+            agregarMedicion(histTablero, datos.tablero)
+            agregarMedicion(histPotencia, datos.potencia)
+
+            ultimaLecturaRegistrada = fechaLectura
+        }
+    }
+
+    fun actualizarDesdeMonitoreo(uiState: HomeShieldUiState) {
+
+        if (modoDemostracion) {
+            cambiarFuenteDatos(FuenteDatos.SERVIDOR)
+            limpiarMedicionesServidor()
+        }
+
+        if (uiState.respuesta == null) {
+
+            limpiarMedicionesServidor()
+
+        } else {
+
+            aplicarMedicionesServidor(uiState.respuesta)
+
+        }
+
+        cargandoMediciones =
+            uiState.isLoading || uiState.isRefreshing
+
+        ultimaConsultaServidor = uiState.ultimaConsulta
+
+        errorSync = uiState.error
+
+        if (uiState.error != null) {
+            dispositivoConectado = false
+        }
     }
 
     private fun revisarTemperatura() {
