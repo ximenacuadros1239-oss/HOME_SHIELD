@@ -56,6 +56,12 @@ import com.example.homeshieldai.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.homeshieldai.viewmodel.HomeShieldViewModel
+import com.google.firebase.auth.FirebaseAuth
 
 data class Destino(val ruta: String, val titulo: String, val icono: ImageVector)
 
@@ -70,6 +76,12 @@ val destinos = listOf(
 @Composable
 fun HomeShieldApp(destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
+    val monitoreo: HomeShieldViewModel = viewModel()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val auth = remember { FirebaseAuth.getInstance() }
+
     val estado: EstadoSistema = viewModel(
         factory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -85,6 +97,74 @@ fun HomeShieldApp(destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
             }
         }
     )
+
+    DisposableEffect(lifecycleOwner, monitoreo, auth) {
+
+        val lifecycle = lifecycleOwner.lifecycle
+
+        var uidAnterior: String? = null
+
+        fun sincronizarMonitoreo() {
+
+            val uid = auth.currentUser?.uid
+
+            if (uid != uidAnterior) {
+                monitoreo.limpiarEstado()
+                uidAnterior = uid
+            }
+
+            if (uid == null) {
+
+                monitoreo.limpiarEstado()
+
+            } else if (
+                lifecycle.currentState.isAtLeast(
+                    Lifecycle.State.STARTED
+                )
+            ) {
+
+                monitoreo.iniciarMonitoreo()
+
+            } else {
+
+                monitoreo.detenerMonitoreo()
+            }
+        }
+
+        val authListener = FirebaseAuth.AuthStateListener {
+            sincronizarMonitoreo()
+        }
+
+        val observer = LifecycleEventObserver { _, evento ->
+
+            when (evento) {
+
+                Lifecycle.Event.ON_START -> {
+                    sincronizarMonitoreo()
+                }
+
+                Lifecycle.Event.ON_STOP -> {
+                    monitoreo.detenerMonitoreo()
+                }
+
+                else -> Unit
+            }
+        }
+
+        lifecycle.addObserver(observer)
+
+        auth.addAuthStateListener(authListener)
+
+        sincronizarMonitoreo()
+
+        onDispose {
+            auth.removeAuthStateListener(authListener)
+            lifecycle.removeObserver(observer)
+            monitoreo.limpiarEstado()
+        }
+    }
+
+
     HomeShieldAITheme(estado.modoTema) {
         if (!estado.sesionIniciada) {
             PantallaLogin(estado)
