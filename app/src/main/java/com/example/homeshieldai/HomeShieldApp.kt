@@ -179,9 +179,13 @@ fun AppPrincipal(estado: EstadoSistema, destino: String? = null, onDestinoAtendi
                         ts = ahoraMs,
                         gastoMes = estado.gastoMes,
                         presupuesto = estado.presupuesto,
-                        dispositivos = listos.map { DispWidget(it.id, it.nombre, it.encendido) }
+                        dispositivos = listos.map {
+                            DispWidget(it.id, it.nombre, it.encendido, it.tipo.name)
+                        },
+                        historial = estado.histPotencia.takeLast(30)
                     )
                 )
+                actualizarWidgets(appContext)
                 HomeShieldWidget().updateAll(appContext)
                 ultimaFirma = firma
                 ultimaActualizacion = ahoraMs

@@ -22,7 +22,6 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -37,6 +36,7 @@ import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -74,15 +74,12 @@ data class DatosWidget(
     val gastoMes: Float = 0f,
     val presupuesto: Float = 0f,
     val dispositivos: List<DispWidget> = emptyList(),
-    val historial: List<Float> = emptyList(),
-    val armadoId: Int = -1,
-    val armadoTs: Long = 0L
+    val historial: List<Float> = emptyList()
 )
 
 data class Comando(val tipo: String, val id: Int, val encender: Boolean)
 
 private const val ARCHIVO = "widget"
-private const val VENTANA_CONFIRMAR_MS = 6_000L
 
 private fun prefs(c: Context) = c.getSharedPreferences(ARCHIVO, Context.MODE_PRIVATE)
 
@@ -128,28 +125,11 @@ fun leerDatosWidget(context: Context): DatosWidget {
         gastoMes = p.getFloat("gastoMes", 0f),
         presupuesto = p.getFloat("presupuesto", 0f),
         dispositivos = disp,
-        historial = hist,
-        armadoId = p.getInt("armadoId", -1),
-        armadoTs = p.getLong("armadoTs", 0L)
+        historial = hist
     )
 }
 
-private fun guardarArmado(c: Context, id: Int, ts: Long) {
-    prefs(c).edit().putInt("armadoId", id).putLong("armadoTs", ts).apply()
-}
-
-private fun limpiarArmado(c: Context) = guardarArmado(c, -1, 0L)
-
-private fun encolarComando(c: Context, tipo: String, id: Int = -1, encender: Boolean = false) {
-    synchronized(ARCHIVO) {
-        val p = prefs(c)
-        val arr = JSONArray(p.getString("cmds", "[]"))
-        arr.put(JSONObject().put("t", tipo).put("id", id).put("on", encender))
-        p.edit().putString("cmds", arr.toString()).apply()
-    }
-}
-
-/** La app llama esto en cada ciclo: devuelve las órdenes que dejó el widget y las borra. */
+/** La app llama esto en cada ciclo; hoy ningún widget deja órdenes, pero queda listo. */
 fun tomarComandos(c: Context): List<Comando> = synchronized(ARCHIVO) {
     val p = prefs(c)
     val arr = runCatching { JSONArray(p.getString("cmds", "[]")) }.getOrDefault(JSONArray())
@@ -164,59 +144,10 @@ fun tomarComandos(c: Context): List<Comando> = synchronized(ARCHIVO) {
 suspend fun actualizarWidgets(context: Context) {
     HomeShieldWidget().updateAll(context)
     ConsumoWidget().updateAll(context)
-    ControlWidget().updateAll(context)
-}
-
-// ================================================================ acciones
-
-val ClaveDispositivo = ActionParameters.Key<Int>("dispositivo")
-
-class AlternarDispositivoAccion : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val id = parameters[ClaveDispositivo] ?: return
-        val d = leerDatosWidget(context)
-        if (d.estado != 0) return // emergencia o sin conexión: no se mandan órdenes
-        val disp = d.dispositivos.firstOrNull { it.id == id } ?: return
-        val ahora = System.currentTimeMillis()
-
-        fun marcar(encendido: Boolean) = guardarDatosWidget(
-            context,
-            d.copy(dispositivos = d.dispositivos.map {
-                if (it.id == id) it.copy(encendido = encendido) else it
-            })
-        )
-
-        when {
-            disp.encendido -> {                        // apagar: un solo toque
-                encolarComando(context, "toggle", id, false)
-                marcar(false)
-                limpiarArmado(context)
-            }
-            d.armadoId == id && ahora - d.armadoTs < VENTANA_CONFIRMAR_MS -> {   // 2.º toque
-                encolarComando(context, "toggle", id, true)
-                marcar(true)
-                limpiarArmado(context)
-            }
-            else -> guardarArmado(context, id, ahora)   // 1.er toque: pedir confirmación
-        }
-        actualizarWidgets(context)
-    }
-}
-
-class ApagarTodoAccion : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val d = leerDatosWidget(context)
-        if (d.estado == 1) return
-        encolarComando(context, "todo_off")
-        guardarDatosWidget(context, d.copy(dispositivos = d.dispositivos.map { it.copy(encendido = false) }))
-        limpiarArmado(context)
-        actualizarWidgets(context)
-    }
 }
 
 class RefrescarAccion : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        limpiarArmado(context)
         actualizarWidgets(context)
     }
 }
@@ -227,18 +158,6 @@ private fun cp(c: Color) = ColorProvider(day = c, night = c)
 
 private val BLANCO get() = cp(Color.White)
 private val SUAVE get() = cp(Color(0xCCFFFFFF))
-
-private fun emoji(tipo: String) = when (tipo) {
-    "ESTUFA" -> "🔥"
-    "TERMA" -> "🚿"
-    "VENTILADOR" -> "🌀"
-    "LUZ" -> "💡"
-    "TV" -> "📺"
-    "REFRIGERADORA" -> "🧊"
-    "COMPUTADORA" -> "💻"
-    "CARGADOR" -> "🔌"
-    else -> "⚡"
-}
 
 private fun colorRazon(r: Float): Int = when {
     r >= 1f -> 0xFFFF6B6B.toInt()
@@ -324,7 +243,6 @@ private class Vista(
     val fondo: Int,
     val hora: String
 ) {
-    val bloqueado get() = emergencia || sinConexion
     val problema get() = emergencia || sinConexion || viejo
 }
 
@@ -363,18 +281,6 @@ private fun Pastilla(etiqueta: String, valor: String, modifier: GlanceModifier) 
 }
 
 @Composable
-private fun Boton(texto: String, fondo: Int, accion: Action) {
-    Text(
-        texto,
-        GlanceModifier
-            .background(ImageProvider(fondo))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clickable(accion),
-        style = TextStyle(color = BLANCO, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    )
-}
-
-@Composable
 private fun MensajeSinDatos(modifier: GlanceModifier, v: Vista) {
     Column(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -389,7 +295,12 @@ private fun MensajeSinDatos(modifier: GlanceModifier, v: Vista) {
 
 class HomeShieldWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(
-        setOf(DpSize(110.dp, 110.dp), DpSize(250.dp, 110.dp), DpSize(250.dp, 200.dp))
+        setOf(
+            DpSize(110.dp, 110.dp),
+            DpSize(110.dp, 200.dp),
+            DpSize(250.dp, 110.dp),
+            DpSize(250.dp, 200.dp)
+        )
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -409,8 +320,6 @@ private fun ContenidoEstado(d: DatosWidget) {
     val ancho = tam.width >= 250.dp
     val alto = tam.height >= 180.dp
     val v = vista(d, R.drawable.widget_fondo_ok, "Casa protegida", "🛡️")
-    val razon = if (d.presupuesto > 0f) d.gastoMes / d.presupuesto else 0f
-    val anillo = bitmapAnillo(300, razon, colorRazon(razon))
     val raiz = GlanceModifier
         .fillMaxSize()
         .background(ImageProvider(v.fondo))
@@ -422,44 +331,83 @@ private fun ContenidoEstado(d: DatosWidget) {
         return
     }
 
+    val razon = if (d.presupuesto > 0f) d.gastoMes / d.presupuesto else 0f
+    val encendidos = d.dispositivos.count { it.encendido }
+    val total = d.dispositivos.size
+    val anillo = bitmapAnillo(360, razon, colorRazon(razon))
+
     if (!ancho) {
-        Column(raiz, horizontalAlignment = Alignment.CenterHorizontally) {
+        val lado = if (alto) 96.dp else 64.dp
+        Column(
+            raiz,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 "${v.emoji} ${if (v.problema) v.titulo else "Protegida"}",
-                style = TextStyle(color = BLANCO, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                style = TextStyle(
+                    color = BLANCO, fontSize = if (alto) 14.sp else 12.sp, fontWeight = FontWeight.Bold
+                ),
                 maxLines = 1
             )
-            Spacer(GlanceModifier.height(4.dp))
-            Box(GlanceModifier.size(64.dp), contentAlignment = Alignment.Center) {
-                Image(ImageProvider(anillo), "Presupuesto usado", GlanceModifier.size(64.dp))
+            Spacer(GlanceModifier.height(if (alto) 10.dp else 4.dp))
+            Box(GlanceModifier.size(lado), contentAlignment = Alignment.Center) {
+                Image(ImageProvider(anillo), "Presupuesto usado", GlanceModifier.size(lado))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "%.0f%%".format(Locale.US, razon * 100),
+                        style = TextStyle(
+                            color = BLANCO, fontSize = if (alto) 22.sp else 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    if (alto) Text("presupuesto", style = TextStyle(color = SUAVE, fontSize = 10.sp))
+                }
+            }
+            Spacer(GlanceModifier.height(if (alto) 10.dp else 3.dp))
+            if (alto) {
                 Text(
-                    "%.0f%%".format(Locale.US, razon * 100),
-                    style = TextStyle(color = BLANCO, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    "⚡ %.0f W".format(Locale.US, d.potencia),
+                    style = TextStyle(color = BLANCO, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    "S/ %.2f hoy".format(Locale.US, d.gastoHoy),
+                    style = TextStyle(color = SUAVE, fontSize = 12.sp)
+                )
+                if (total > 0) {
+                    Spacer(GlanceModifier.height(6.dp))
+                    Text(
+                        "🔌 $encendidos de $total encendidos",
+                        style = TextStyle(color = SUAVE, fontSize = 11.sp), maxLines = 1
+                    )
+                }
+            } else {
+                Text(
+                    "S/ %.2f hoy".format(Locale.US, d.gastoHoy),
+                    style = TextStyle(color = SUAVE, fontSize = 11.sp), maxLines = 1
                 )
             }
-            Spacer(GlanceModifier.height(3.dp))
-            Text(
-                "S/ %.2f hoy".format(Locale.US, d.gastoHoy),
-                style = TextStyle(color = SUAVE, fontSize = 11.sp), maxLines = 1
-            )
         }
         return
     }
 
-    val lado = if (alto) 104.dp else 80.dp
+    val lado = if (alto) 112.dp else 80.dp
     Row(raiz, verticalAlignment = Alignment.CenterVertically) {
         Box(GlanceModifier.size(lado), contentAlignment = Alignment.Center) {
             Image(ImageProvider(anillo), "Presupuesto usado", GlanceModifier.size(lado))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     "%.0f%%".format(Locale.US, razon * 100),
-                    style = TextStyle(color = BLANCO, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(
+                        color = BLANCO, fontSize = if (alto) 22.sp else 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 )
                 Text("presupuesto", style = TextStyle(color = SUAVE, fontSize = 9.sp))
             }
         }
         Spacer(GlanceModifier.width(12.dp))
-        Column(GlanceModifier.defaultWeight()) {
+        Column(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${v.emoji} ${v.titulo}",
@@ -475,7 +423,9 @@ private fun ContenidoEstado(d: DatosWidget) {
             }
             Text(
                 "%.0f W".format(Locale.US, d.potencia),
-                style = TextStyle(color = BLANCO, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(
+                    color = BLANCO, fontSize = if (alto) 30.sp else 26.sp, fontWeight = FontWeight.Bold
+                )
             )
             Spacer(GlanceModifier.height(4.dp))
             Row(GlanceModifier.fillMaxWidth()) {
@@ -491,13 +441,19 @@ private fun ContenidoEstado(d: DatosWidget) {
             }
             if (alto) {
                 Spacer(GlanceModifier.height(6.dp))
-                Text(
-                    if (razon >= 1f) "Te pasaste S/ %.2f".format(Locale.US, d.gastoMes - d.presupuesto)
-                    else "Te quedan S/ %.2f de S/ %.0f".format(
-                        Locale.US, d.presupuesto - d.gastoMes, d.presupuesto
-                    ),
-                    style = TextStyle(color = SUAVE, fontSize = 11.sp)
-                )
+                Row(GlanceModifier.fillMaxWidth()) {
+                    Pastilla(
+                        "Este mes", "S/ %.2f".format(Locale.US, d.gastoMes),
+                        GlanceModifier.defaultWeight().clickable(abrir(context, "consumo"))
+                    )
+                    if (total > 0) {
+                        Spacer(GlanceModifier.width(6.dp))
+                        Pastilla(
+                            "Encendidos", "$encendidos de $total",
+                            GlanceModifier.defaultWeight().clickable(abrir(context, "control"))
+                        )
+                    }
+                }
             }
         }
     }
@@ -537,13 +493,15 @@ private fun ContenidoConsumo(d: DatosWidget) {
     }
 
     val razon = if (d.presupuesto > 0f) d.gastoMes / d.presupuesto else 0f
-    val grafico = bitmapLinea(600, 240, d.historial)
+    val hist = d.historial
+    val hayGrafico = hist.size >= 2
+    val etiqueta = if (v.problema) "${v.emoji} ${v.titulo}" else "⚡ Consumo en vivo"
 
-    Column(raiz) {
-        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(GlanceModifier.defaultWeight()) {
+    if (!alto) {
+        Row(raiz, verticalAlignment = Alignment.CenterVertically) {
+            Column(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (v.problema) "${v.emoji} ${v.titulo}" else "⚡ Consumo en vivo",
+                    etiqueta,
                     style = TextStyle(color = SUAVE, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1
                 )
@@ -556,133 +514,74 @@ private fun ContenidoConsumo(d: DatosWidget) {
                     style = TextStyle(color = SUAVE, fontSize = 12.sp)
                 )
             }
-            Image(
-                ImageProvider(grafico), "Gráfica de tu consumo reciente",
-                GlanceModifier.size(150.dp, 64.dp)
-            )
-        }
-        if (alto) {
-            Spacer(GlanceModifier.height(12.dp))
-            Row(GlanceModifier.fillMaxWidth()) {
-                Pastilla("Este mes", "S/ %.2f".format(Locale.US, d.gastoMes), GlanceModifier.defaultWeight())
-                Spacer(GlanceModifier.width(6.dp))
-                Pastilla("Presupuesto", "%.0f %%".format(Locale.US, razon * 100), GlanceModifier.defaultWeight())
-                Spacer(GlanceModifier.width(6.dp))
-                Pastilla("Tablero", "%.1f °C".format(Locale.US, d.tempTablero), GlanceModifier.defaultWeight())
+            if (hayGrafico) {
+                Image(
+                    ImageProvider(bitmapLinea(600, 240, hist)),
+                    "Gráfica de tu consumo reciente",
+                    GlanceModifier.size(150.dp, 64.dp)
+                )
+            } else {
+                Text("Reuniendo datos…", style = TextStyle(color = SUAVE, fontSize = 11.sp))
             }
         }
-    }
-}
-
-// ================================================================ widget 3: CONTROL RÁPIDO
-
-class ControlWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(
-        setOf(DpSize(250.dp, 110.dp), DpSize(250.dp, 200.dp))
-    )
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val datos = leerDatosWidget(context)
-        provideContent { ContenidoControl(datos) }
-    }
-}
-
-class ControlWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = ControlWidget()
-}
-
-@Composable
-private fun ContenidoControl(d: DatosWidget) {
-    val context = LocalContext.current
-    val alto = LocalSize.current.height >= 180.dp
-    val v = vista(d, R.drawable.widget_fondo_control, "Control rápido", "🏠")
-    val ahora = System.currentTimeMillis()
-    val raiz = GlanceModifier
-        .fillMaxSize()
-        .background(ImageProvider(v.fondo))
-        .padding(12.dp)
-
-    if (v.sinDatos) {
-        MensajeSinDatos(raiz.clickable(abrir(context, "inicio")), v)
         return
     }
 
     Column(raiz) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "${v.emoji} ${v.titulo}",
-                GlanceModifier.defaultWeight().clickable(abrir(context, if (v.emergencia) "alertas" else "control")),
-                style = TextStyle(color = BLANCO, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
+            Column(GlanceModifier.defaultWeight()) {
+                Text(
+                    etiqueta,
+                    style = TextStyle(color = SUAVE, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+                Text(
+                    "%.0f W".format(Locale.US, d.potencia),
+                    style = TextStyle(color = BLANCO, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "Hoy",
+                    style = TextStyle(color = SUAVE, fontSize = 11.sp)
+                )
+                Text(
+                    "S/ %.2f".format(Locale.US, d.gastoHoy),
+                    style = TextStyle(color = BLANCO, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+        Spacer(GlanceModifier.height(6.dp))
+        if (hayGrafico) {
+            Image(
+                ImageProvider(bitmapLinea(900, 260, hist)),
+                "Gráfica de tu consumo reciente",
+                GlanceModifier.fillMaxWidth().defaultWeight(),
+                contentScale = ContentScale.FillBounds
             )
-            when {
-                v.emergencia -> Boton("Ver alerta", R.drawable.widget_boton, abrir(context, "alertas"))
-                !v.bloqueado && d.dispositivos.any { it.encendido } ->
-                    Boton("Apagar todo", R.drawable.widget_boton_peligro, actionRunCallback<ApagarTodoAccion>())
+            Row(GlanceModifier.fillMaxWidth()) {
+                Text(
+                    "Últimos 60 s",
+                    GlanceModifier.defaultWeight(),
+                    style = TextStyle(color = SUAVE, fontSize = 10.sp)
+                )
+                Text(
+                    "Máx %.0f W".format(Locale.US, hist.max()),
+                    style = TextStyle(color = SUAVE, fontSize = 10.sp)
+                )
+            }
+        } else {
+            Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
+                Text("Reuniendo datos…", style = TextStyle(color = SUAVE, fontSize = 12.sp))
             }
         }
         Spacer(GlanceModifier.height(8.dp))
-
-        if (d.dispositivos.isEmpty()) {
-            Text("Aún no hay dispositivos", style = TextStyle(color = SUAVE, fontSize = 12.sp))
-        } else {
-            d.dispositivos.take(if (alto) 8 else 4).chunked(4).forEach { fila ->
-                Row(GlanceModifier.fillMaxWidth()) {
-                    fila.forEachIndexed { j, disp ->
-                        val armado = d.armadoId == disp.id && ahora - d.armadoTs < VENTANA_CONFIRMAR_MS
-                        Ficha(disp, armado, v.bloqueado, alto, GlanceModifier.defaultWeight())
-                        if (j < fila.size - 1) Spacer(GlanceModifier.width(8.dp))
-                    }
-                    repeat(4 - fila.size) {
-                        Spacer(GlanceModifier.width(8.dp))
-                        Spacer(GlanceModifier.defaultWeight())
-                    }
-                }
-                Spacer(GlanceModifier.height(8.dp))
-            }
+        Row(GlanceModifier.fillMaxWidth()) {
+            Pastilla("Este mes", "S/ %.2f".format(Locale.US, d.gastoMes), GlanceModifier.defaultWeight())
+            Spacer(GlanceModifier.width(6.dp))
+            Pastilla("Presupuesto", "%.0f %%".format(Locale.US, razon * 100), GlanceModifier.defaultWeight())
+            Spacer(GlanceModifier.width(6.dp))
+            Pastilla("Tablero", "%.1f °C".format(Locale.US, d.tempTablero), GlanceModifier.defaultWeight())
         }
-    }
-}
-
-@Composable
-private fun Ficha(
-    d: DispWidget,
-    armado: Boolean,
-    bloqueado: Boolean,
-    grande: Boolean,
-    modifier: GlanceModifier
-) {
-    val encendido = !bloqueado && d.encendido
-    val fondo = when {
-        bloqueado -> R.drawable.widget_tile_off
-        armado -> R.drawable.widget_tile_armado
-        encendido -> R.drawable.widget_tile_on
-        else -> R.drawable.widget_tile_off
-    }
-    val oscuro = !bloqueado && (armado || encendido)
-    val texto = cp(if (oscuro) Color(0xFF06403F) else Color.White)
-    val suave = cp(if (oscuro) Color(0xFF0B5A52) else Color(0xCCFFFFFF))
-    val estado = when {
-        bloqueado -> "Bloqueado"
-        armado -> "¿Seguro?"
-        d.encendido -> "Encendido"
-        else -> "Apagado"
-    }
-    var mod = modifier
-        .background(ImageProvider(fondo))
-        .padding(horizontal = 4.dp, vertical = if (grande) 10.dp else 6.dp)
-    if (!bloqueado) {
-        mod = mod.clickable(
-            actionRunCallback<AlternarDispositivoAccion>(actionParametersOf(ClaveDispositivo to d.id))
-        )
-    }
-    Column(modifier = mod, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(emoji(d.tipo), style = TextStyle(fontSize = if (grande) 26.sp else 22.sp))
-        Text(
-            d.nombre,
-            style = TextStyle(color = texto, fontSize = 11.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1
-        )
-        Text(estado, style = TextStyle(color = suave, fontSize = 10.sp), maxLines = 1)
     }
 }

@@ -2,5 +2,4 @@
     <string name="app_name">Home Shield</string>
     <string name="widget_descripcion">Estado de tu casa, consumo y gasto de un vistazo</string>
     <string name="widget_descripcion_consumo">Tu consumo en vivo con una gráfica</string>
-    <string name="widget_descripcion_control">Enciende y apaga tus aparatos con un toque</string>
 </resources>
