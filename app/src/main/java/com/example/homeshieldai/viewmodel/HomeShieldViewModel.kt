@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 class HomeShieldViewModel(
     private val repository: HomeShieldRepository =
@@ -25,6 +27,12 @@ class HomeShieldViewModel(
         _uiState.asStateFlow()
 
     private var consultaJob: Job? = null
+
+    private var monitoreoJob: Job? = null
+
+    private companion object {
+        const val INTERVALO_ACTUALIZACION = 5000L
+    }
 
     fun cargarDatos() {
 
@@ -87,8 +95,52 @@ class HomeShieldViewModel(
     }
 
     fun limpiarEstado() {
+
+        detenerMonitoreo()
+
+        _uiState.value = HomeShieldUiState()
+    }
+
+    fun iniciarMonitoreo() {
+
+        if (monitoreoJob?.isActive == true) return
+
+        monitoreoJob = viewModelScope.launch {
+
+            while (isActive) {
+
+                cargarDatos()
+
+                consultaJob?.join()
+
+                val tipoError = _uiState.value.tipoError
+
+                if (
+                    tipoError == TipoError.SIN_SESION ||
+                    tipoError == TipoError.NO_AUTENTICADO ||
+                    tipoError == TipoError.NO_AUTORIZADO
+                ) {
+                    break
+                }
+
+                delay(INTERVALO_ACTUALIZACION)
+            }
+        }
+    }
+
+    fun detenerMonitoreo() {
+
+        monitoreoJob?.cancel()
+        monitoreoJob = null
+
         consultaJob?.cancel()
         consultaJob = null
-        _uiState.value = HomeShieldUiState()
+
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isRefreshing = false
+            )
+        }
     }
 }
