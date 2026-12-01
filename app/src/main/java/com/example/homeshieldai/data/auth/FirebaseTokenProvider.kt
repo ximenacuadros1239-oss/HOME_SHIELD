@@ -12,17 +12,13 @@ class FirebaseTokenProvider(
     ): String {
 
         val usuario = auth.currentUser
-            ?: throw IllegalStateException(
-                "No hay un usuario autenticado"
-            )
+            ?: throw SinSesionException()
 
         val resultado = usuario
             .getIdToken(forzarRenovacion)
             .await()
 
         return resultado.token
-            ?: throw IllegalStateException(
-                "No se pudo obtener el token de Firebase"
-            )
+            ?: throw TokenNoDisponibleException()
     }
 }
