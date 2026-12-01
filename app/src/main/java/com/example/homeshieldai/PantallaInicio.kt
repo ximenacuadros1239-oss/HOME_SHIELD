@@ -51,8 +51,20 @@ fun PantallaInicio(
     onConsumo: () -> Unit
 ) {
     var verEstado by remember { mutableStateOf(false) }
-    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
-    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
+    val hayMediciones =
+        estado.modoDemostracion || estado.medicionesDisponibles
+
+    val (textoSala, colorSala) = when {
+        !hayMediciones -> "Sin datos" to TextoSecundario
+        estado.datosHistoricos -> "Última lectura" to Ambar
+        else -> estadoTemp(estado.tempSala, estado.tempAlerta)
+    }
+
+    val (textoTablero, colorTablero) = when {
+        !hayMediciones -> "Sin datos" to TextoSecundario
+        estado.datosHistoricos -> "Última lectura" to Ambar
+        else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
+    }
     val hayAvisos = estado.emergencia ||
             estado.alertas.take(3).any { it.tono == Tono.PELIGRO || it.tono == Tono.PRECAUCION }
     val primerNombre = estado.nombre.substringBefore(" ")
@@ -76,29 +88,58 @@ fun PantallaInicio(
         Box(Modifier.fillMaxWidth().aparecer(1)) {
             TarjetaProtegida(estado.emergencia, estado.dispositivoConectado) { verEstado = true }
         }
+
+        if (!estado.modoDemostracion) {
+            IndicadorSincronizacion(estado)
+        }
+
         Box(Modifier.fillMaxWidth().aparecer(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+
                 TarjetaSensor(
-                    "Sala", "%.1f °C".format(Locale.US, estado.tempSala),
-                    textoSala, colorSala, Modifier.weight(1f)
+                    "Sala",
+                    if (hayMediciones)
+                        "%.1f °C".format(Locale.US, estado.tempSala)
+                    else "-- °C",
+                    textoSala,
+                    colorSala,
+                    Modifier.weight(1f)
                 ) { onSensor("sala") }
+
                 TarjetaSensor(
-                    "Tablero", "%.1f °C".format(Locale.US, estado.tempTablero),
-                    textoTablero, colorTablero, Modifier.weight(1f)
+                    "Tablero",
+                    if (hayMediciones)
+                        "%.1f °C".format(Locale.US, estado.tempTablero)
+                    else "-- °C",
+                    textoTablero,
+                    colorTablero,
+                    Modifier.weight(1f)
                 ) { onSensor("tablero") }
             }
         }
+
         Box(Modifier.fillMaxWidth().aparecer(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+
                 TarjetaDato(
-                    Icons.Filled.Bolt, "Consumo en vivo", "",
-                    Modifier.weight(1f),
-                    numero = estado.potencia, formato = { "%.0f W".format(Locale.US, it) }
+                    icono = Icons.Filled.Bolt,
+                    titulo = "Potencia estimada",
+                    valor = "-- W",
+                    modifier = Modifier.weight(1f),
+                    numero = if (hayMediciones) estado.potencia else null,
+                    formato = { "%.0f W".format(Locale.US, it) }
                 ) { onSensor("consumo") }
+
                 TarjetaDato(
-                    Icons.Filled.Payments, "Gasto de hoy", "",
-                    Modifier.weight(1f),
-                    numero = estado.gastoHoy, formato = { "S/ %.2f".format(Locale.US, it) }
+                    icono = Icons.Filled.Payments,
+                    titulo = "Costo estimado",
+                    valor = "S/ --",
+                    modifier = Modifier.weight(1f),
+                    numero = if (estado.modoDemostracion)
+                        estado.gastoHoy
+                    else
+                        estado.costoAcumuladoServidor?.toFloat(),
+                    formato = { "S/ %.2f".format(Locale.US, it) }
                 )
             }
         }
@@ -108,6 +149,85 @@ fun PantallaInicio(
     }
 
     if (verEstado) HojaEstadoSistema(estado) { verEstado = false }
+}
+
+@Composable
+fun IndicadorSincronizacion(estado: EstadoSistema) {
+
+    val mensaje = when {
+        estado.errorSync != null ->
+            "No se pudo actualizar la información"
+
+        estado.cargandoMediciones &&
+                !estado.medicionesDisponibles ->
+            "Consultando mediciones..."
+
+        !estado.medicionesDisponibles ->
+            "Esperando mediciones del dispositivo"
+
+        estado.datosHistoricos ->
+            "Mostrando las últimas mediciones registradas"
+
+        else ->
+            "Mediciones sincronizadas"
+    }
+
+    val color = when {
+        estado.errorSync != null -> Ambar
+        estado.datosHistoricos -> Ambar
+        !estado.medicionesDisponibles -> TextoSecundario
+        else -> Menta
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (estado.cargandoMediciones &&
+                !estado.medicionesDisponibles
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = Menta
+                )
+            } else {
+                Icon(
+                    Icons.Filled.Info,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Text(
+                mensaje,
+                style = MaterialTheme.typography.bodySmall,
+                color = color
+            )
+        }
+
+        estado.ultimaActualizacionServidor?.let { fecha ->
+
+            val fechaFormateada = runCatching {
+                formatoFecha(
+                    java.time.Instant.parse(fecha).toEpochMilli()
+                )
+            }.getOrDefault(fecha)
+
+            Text(
+                "Última lectura: $fechaFormateada",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextoSecundario
+            )
+        }
+    }
 }
 
 @Composable
@@ -212,7 +332,7 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                     when {
                         emergencia -> "PELIGRO: Corte de emergencia"
                         sinConexion -> "Sin conexión con tu dispositivo"
-                        else -> "Tu casa está protegida"
+                        else -> "Monitoreo activo"
                     },
                     style = MaterialTheme.typography.headlineMedium
                 )
@@ -220,8 +340,8 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                 EstadoPunto(
                     when {
                         emergencia -> "Relé apagado por seguridad"
-                        sinConexion -> "Revisa el Wi-Fi del módulo"
-                        else -> "Todo en orden"
+                        sinConexion -> "Esperando nuevas mediciones"
+                        else -> "Recibiendo información del módulo"
                     },
                     if (emergencia) TextoPrincipal else color
                 )
@@ -310,6 +430,59 @@ fun BarraProgreso(progreso: Float, color: Color) {
 
 @Composable
 fun TarjetaPresupuesto(estado: EstadoSistema, onClick: () -> Unit) {
+    if (!estado.modoDemostracion) {
+        TarjetaVidrio(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onClick
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = Menta
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Text(
+                    "Presupuesto del mes",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = TextoSecundario
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                "S/ %.2f".format(Locale.US, estado.presupuesto),
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                "Presupuesto configurado",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextoSecundario
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Historial mensual pendiente de sincronización",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextoSecundario
+            )
+        }
+
+        return
+    }
     val gastado = estado.gastoMes
     val limite = estado.presupuesto
     val razon = if (limite > 0f) gastado / limite else 0f
@@ -374,6 +547,11 @@ fun TarjetaDispositivos(estado: EstadoSistema, onControl: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("Dispositivos", style = MaterialTheme.typography.titleMedium)
                 when {
+                    !estado.modoDemostracion ->
+                        EstadoPunto(
+                            "Control remoto no disponible",
+                            TextoSecundario
+                        )
                     estado.emergencia -> EstadoPunto("Bloqueados por seguridad", Peligro)
                     !estado.dispositivoConectado ->
                         EstadoPunto("Sin conexión con el módulo", TextoSecundario)
@@ -396,12 +574,14 @@ fun TarjetaDispositivos(estado: EstadoSistema, onControl: () -> Unit) {
                     }
                 }
             }
-            if (encendidos.isNotEmpty() && !estado.emergencia && estado.dispositivoConectado) {
-                TextButton(onClick = { estado.apagarTodo() }) {
-                    Text("Apagar todo", color = Peligro)
-                }
+            if (
+                estado.modoDemostracion &&
+                encendidos.isNotEmpty() &&
+                !estado.emergencia &&
+                estado.dispositivoConectado
+            ) {
+                Icon(Icons.Filled.ChevronRight, null, tint = TextoSecundario)
             }
-            Icon(Icons.Filled.ChevronRight, null, tint = TextoSecundario)
         }
     }
 }
@@ -423,8 +603,14 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         if (ultima == null) {
-            Text("Sin eventos de riesgo.", style = MaterialTheme.typography.bodyMedium,
-                color = TextoSecundario)
+            Text(
+                if (estado.modoDemostracion)
+                    "Sin eventos de riesgo."
+                else
+                    "Sin alertas disponibles.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextoSecundario
+            )
         } else {
             val c = ultima.tono.color()
             TarjetaVidrio(
@@ -458,54 +644,138 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
-    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
-    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
+fun HojaEstadoSistema(
+    estado: EstadoSistema,
+    onCerrar: () -> Unit
+) {
+    val hayMediciones =
+        estado.modoDemostracion || estado.medicionesDisponibles
+
+    val (textoSala, colorSala) = when {
+        !hayMediciones -> "Sin datos" to TextoSecundario
+        estado.datosHistoricos -> "Última lectura" to Ambar
+        else -> estadoTemp(estado.tempSala, estado.tempAlerta)
+    }
+
+    val (textoTablero, colorTablero) = when {
+        !hayMediciones -> "Sin datos" to TextoSecundario
+        estado.datosHistoricos -> "Última lectura" to Ambar
+        else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
+    }
+
     val listos = estado.dispositivos.filter { it.configurado }
     val encendidos = listos.count { it.encendido }
 
-    ModalBottomSheet(onDismissRequest = onCerrar, containerColor = Superficie) {
+    ModalBottomSheet(
+        onDismissRequest = onCerrar,
+        containerColor = Superficie
+    ) {
         Column(
-            modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text("Estado del sistema", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Estado del sistema",
+                style = MaterialTheme.typography.titleLarge
+            )
+
             Text(
                 when {
-                    estado.emergencia -> "Hubo un corte de emergencia. Rearma el sistema en Ajustes."
-                    !estado.dispositivoConectado -> "No llegan lecturas del módulo."
-                    else -> "Todo funciona con normalidad."
+                    estado.modoDemostracion ->
+                        "Vista de demostración del sistema."
+
+                    estado.errorSync != null ->
+                        "No se pudo actualizar la información."
+
+                    estado.cargandoMediciones && !hayMediciones ->
+                        "Consultando información del módulo."
+
+                    estado.datosHistoricos ->
+                        "Mostrando las últimas mediciones registradas."
+
+                    !estado.dispositivoConectado ->
+                        "Esperando nuevas mediciones del módulo."
+
+                    estado.anomaliaServidor?.anomalia == true ->
+                        "Se detectó un comportamiento térmico inusual."
+
+                    else ->
+                        "Monitoreo del dispositivo activo."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario
             )
+
             Spacer(Modifier.height(10.dp))
+
             FilaEstado(
-                Icons.Filled.Wifi, "Conexión con el módulo",
-                if (estado.dispositivoConectado) "Conectado" else "Sin conexión",
+                Icons.Filled.Wifi,
+                "Conexión con el módulo",
+                when {
+                    estado.modoDemostracion -> "Demostración"
+                    estado.dispositivoConectado -> "Conectado"
+                    else -> "Sin conexión"
+                },
                 if (estado.dispositivoConectado) Menta else Ambar
             )
+
             FilaEstado(
-                Icons.Filled.Thermostat, "Sensor de la sala",
-                "%.1f °C · %s".format(Locale.US, estado.tempSala, textoSala), colorSala
+                Icons.Filled.Thermostat,
+                "Sensor de la sala",
+                if (hayMediciones)
+                    "%.1f °C · %s".format(
+                        Locale.US,
+                        estado.tempSala,
+                        textoSala
+                    )
+                else
+                    "Sin datos",
+                colorSala
             )
+
             FilaEstado(
-                Icons.Filled.Thermostat, "Sensor del tablero",
-                "%.1f °C · %s".format(Locale.US, estado.tempTablero, textoTablero), colorTablero
+                Icons.Filled.Thermostat,
+                "Sensor del tablero",
+                if (hayMediciones)
+                    "%.1f °C · %s".format(
+                        Locale.US,
+                        estado.tempTablero,
+                        textoTablero
+                    )
+                else
+                    "Sin datos",
+                colorTablero
             )
+
             FilaEstado(
-                Icons.Filled.Bolt, "Medidor de consumo",
-                "%.0f W · %.2f A".format(Locale.US, estado.potencia, estado.corriente),
-                if (estado.emergencia) Peligro else Menta
+                Icons.Filled.Bolt,
+                "Consumo estimado",
+                if (hayMediciones)
+                    "%.0f W · %.2f A".format(
+                        Locale.US,
+                        estado.potencia,
+                        estado.corriente
+                    )
+                else
+                    "Sin datos",
+                if (hayMediciones) Menta else TextoSecundario
             )
+
             FilaEstado(
-                Icons.Filled.Power, "Dispositivos",
-                "$encendidos de ${listos.size} encendidos",
-                if (estado.emergencia) Peligro else Menta
+                Icons.Filled.Power,
+                "Dispositivos",
+                if (estado.modoDemostracion)
+                    "$encendidos de ${listos.size} encendidos"
+                else
+                    "Control remoto no disponible",
+                TextoSecundario
             )
         }
     }
 }
+
 
 @Composable
 fun FilaEstado(icono: ImageVector, titulo: String, valor: String, color: Color) {
