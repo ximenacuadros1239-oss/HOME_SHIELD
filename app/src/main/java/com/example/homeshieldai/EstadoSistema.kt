@@ -34,6 +34,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import androidx.lifecycle.ViewModel
+import com.example.homeshieldai.data.FuenteDatos
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -69,7 +70,13 @@ class EstadoSistema : ViewModel() {
     var modoTema by mutableStateOf(ModoTema.SISTEMA)
     var alCambiarTema: ((ModoTema) -> Unit)? = null
 
-    // ---------- Lecturas (de demostración) ----------
+    // ---------- Fuente de datos y lecturas ----------
+
+    var fuenteDatos by mutableStateOf(FuenteDatos.DEMOSTRACION)
+        private set
+
+    val modoDemostracion: Boolean
+        get() = fuenteDatos == FuenteDatos.DEMOSTRACION
     var tempSala by mutableFloatStateOf(24.5f)
     var tempTablero by mutableFloatStateOf(31.0f)
     var corriente by mutableFloatStateOf(0.57f)
@@ -190,26 +197,67 @@ class EstadoSistema : ViewModel() {
         agregar(histPotencia, potencia)
     }
 
-    // ---------- Motor de demostración ----------
     fun tick() {
+
         ahora = System.currentTimeMillis()
+
+        if (modoDemostracion) {
+            ejecutarSimulacion()
+        }
+    }
+
+    private fun ejecutarSimulacion() {
+
         if (!dispositivoConectado) return
 
-        tempSala = (tempSala + Random.nextFloat() * 0.3f - 0.15f).coerceIn(22f, 27f)
-        tempTablero = (tempTablero + Random.nextFloat() * 0.5f - 0.25f).coerceIn(29f, 33.5f)
+        tempSala = (
+                tempSala + Random.nextFloat() * 0.3f - 0.15f
+                ).coerceIn(22f, 27f)
+
+        tempTablero = (
+                tempTablero + Random.nextFloat() * 0.5f - 0.25f
+                ).coerceIn(29f, 33.5f)
+
         voltaje = 219f + Random.nextFloat() * 4f
 
         revisarAutomatismos()
 
         val carga = if (emergencia) 0 else
-            6 + dispositivos.filter { it.encendido }.sumOf { it.potenciaW }
-        potencia = if (emergencia) 0f else carga * (0.97f + Random.nextFloat() * 0.06f)
+            6 + dispositivos.filter { it.encendido }
+                .sumOf { it.potenciaW }
+
+        potencia = if (emergencia) 0f else
+            carga * (0.97f + Random.nextFloat() * 0.06f)
+
         corriente = potencia / voltaje
+
         energiaHoy += potencia / 1000f * (2f / 3600f)
+
         registrarHistorial()
 
         revisarTemperatura()
+
         revisarPresupuesto()
+    }
+
+    fun cambiarFuenteDatos(nuevaFuente: FuenteDatos) {
+
+        if (fuenteDatos == nuevaFuente) return
+
+        fuenteDatos = nuevaFuente
+
+        histSala.clear()
+        histTablero.clear()
+        histPotencia.clear()
+
+        alertas.clear()
+
+        alertaTempActiva = false
+        avisoPres80 = false
+        avisoPres100 = false
+
+        dispositivoConectado = false
+        errorSync = null
     }
 
     private fun revisarTemperatura() {
