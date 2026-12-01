@@ -51,20 +51,27 @@ fun PantallaInicio(
     onConsumo: () -> Unit
 ) {
     var verEstado by remember { mutableStateOf(false) }
-    val hayMediciones =
-        estado.modoDemostracion || estado.medicionesDisponibles
+    val haySala =
+        estado.modoDemostracion || estado.salaDisponible
+
+    val hayTablero =
+        estado.modoDemostracion || estado.tableroDisponible
+
+    val hayPotencia =
+        estado.modoDemostracion || estado.potenciaDisponible
 
     val (textoSala, colorSala) = when {
-        !hayMediciones -> "Sin datos" to TextoSecundario
+        !haySala -> "Sin datos" to TextoSecundario
         estado.datosHistoricos -> "Última lectura" to Ambar
         else -> estadoTemp(estado.tempSala, estado.tempAlerta)
     }
 
     val (textoTablero, colorTablero) = when {
-        !hayMediciones -> "Sin datos" to TextoSecundario
+        !hayTablero -> "Sin datos" to TextoSecundario
         estado.datosHistoricos -> "Última lectura" to Ambar
         else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
     }
+
     val hayAvisos = estado.emergencia ||
             estado.alertas.take(3).any { it.tono == Tono.PELIGRO || it.tono == Tono.PRECAUCION }
     val primerNombre = estado.nombre.substringBefore(" ")
@@ -98,7 +105,7 @@ fun PantallaInicio(
 
                 TarjetaSensor(
                     "Sala",
-                    if (hayMediciones)
+                    if (haySala)
                         "%.1f °C".format(Locale.US, estado.tempSala)
                     else "-- °C",
                     textoSala,
@@ -108,7 +115,7 @@ fun PantallaInicio(
 
                 TarjetaSensor(
                     "Tablero",
-                    if (hayMediciones)
+                    if (hayTablero)
                         "%.1f °C".format(Locale.US, estado.tempTablero)
                     else "-- °C",
                     textoTablero,
@@ -118,6 +125,7 @@ fun PantallaInicio(
             }
         }
 
+
         Box(Modifier.fillMaxWidth().aparecer(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
 
@@ -126,7 +134,7 @@ fun PantallaInicio(
                     titulo = "Potencia estimada",
                     valor = "-- W",
                     modifier = Modifier.weight(1f),
-                    numero = if (hayMediciones) estado.potencia else null,
+                    numero = if (hayPotencia) estado.potencia else null,
                     formato = { "%.0f W".format(Locale.US, it) }
                 ) { onSensor("consumo") }
 
@@ -138,7 +146,9 @@ fun PantallaInicio(
                     numero = if (estado.modoDemostracion)
                         estado.gastoHoy
                     else
-                        estado.costoAcumuladoServidor?.toFloat(),
+                        estado.costoAcumuladoServidor
+                            ?.toFloat()
+                            ?.takeIf { it.isFinite() },
                     formato = { "S/ %.2f".format(Locale.US, it) }
                 )
             }
@@ -162,6 +172,9 @@ fun IndicadorSincronizacion(estado: EstadoSistema) {
                 !estado.medicionesDisponibles ->
             "Consultando mediciones..."
 
+        !estado.servidorConectado ->
+            "Sin conexión con el servidor"
+
         !estado.medicionesDisponibles ->
             "Esperando mediciones del dispositivo"
 
@@ -174,10 +187,14 @@ fun IndicadorSincronizacion(estado: EstadoSistema) {
 
     val color = when {
         estado.errorSync != null -> Ambar
+        estado.cargandoMediciones &&
+                !estado.medicionesDisponibles -> TextoSecundario
+        !estado.servidorConectado -> Ambar
         estado.datosHistoricos -> Ambar
         !estado.medicionesDisponibles -> TextoSecundario
         else -> Menta
     }
+
 
     Column(
         modifier = Modifier
@@ -219,7 +236,7 @@ fun IndicadorSincronizacion(estado: EstadoSistema) {
                 formatoFecha(
                     java.time.Instant.parse(fecha).toEpochMilli()
                 )
-            }.getOrDefault(fecha)
+            }.getOrDefault("Fecha no disponible")
 
             Text(
                 "Última lectura: $fechaFormateada",
@@ -648,17 +665,26 @@ fun HojaEstadoSistema(
     estado: EstadoSistema,
     onCerrar: () -> Unit
 ) {
-    val hayMediciones =
-        estado.modoDemostracion || estado.medicionesDisponibles
+    val haySala =
+        estado.modoDemostracion || estado.salaDisponible
+
+    val hayTablero =
+        estado.modoDemostracion || estado.tableroDisponible
+
+    val hayPotencia =
+        estado.modoDemostracion || estado.potenciaDisponible
+
+    val hayCorriente =
+        estado.modoDemostracion || estado.corrienteDisponible
 
     val (textoSala, colorSala) = when {
-        !hayMediciones -> "Sin datos" to TextoSecundario
+        !haySala -> "Sin datos" to TextoSecundario
         estado.datosHistoricos -> "Última lectura" to Ambar
         else -> estadoTemp(estado.tempSala, estado.tempAlerta)
     }
 
     val (textoTablero, colorTablero) = when {
-        !hayMediciones -> "Sin datos" to TextoSecundario
+        !hayTablero -> "Sin datos" to TextoSecundario
         estado.datosHistoricos -> "Última lectura" to Ambar
         else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
     }
@@ -689,8 +715,12 @@ fun HojaEstadoSistema(
                     estado.errorSync != null ->
                         "No se pudo actualizar la información."
 
-                    estado.cargandoMediciones && !hayMediciones ->
+                    estado.cargandoMediciones &&
+                            !estado.medicionesDisponibles ->
                         "Consultando información del módulo."
+
+                    !estado.servidorConectado ->
+                        "Sin conexión con el servidor."
 
                     estado.datosHistoricos ->
                         "Mostrando las últimas mediciones registradas."
@@ -699,7 +729,7 @@ fun HojaEstadoSistema(
                         "Esperando nuevas mediciones del módulo."
 
                     estado.anomaliaServidor?.anomalia == true ->
-                        "Se detectó un comportamiento térmico inusual."
+                        "El análisis térmico reporta una anomalía."
 
                     else ->
                         "Monitoreo del dispositivo activo."
@@ -710,6 +740,20 @@ fun HojaEstadoSistema(
 
             Spacer(Modifier.height(10.dp))
 
+            if (!estado.modoDemostracion) {
+                FilaEstado(
+                    Icons.Filled.Cloud,
+                    "Conexión con el servidor",
+                    when {
+                        estado.servidorConectado -> "Conectado"
+                        estado.cargandoMediciones -> "Consultando..."
+                        else -> "Sin conexión"
+                    },
+                    if (estado.servidorConectado)
+                        Menta else Ambar
+                )
+            }
+
             FilaEstado(
                 Icons.Filled.Wifi,
                 "Conexión con el módulo",
@@ -718,49 +762,60 @@ fun HojaEstadoSistema(
                     estado.dispositivoConectado -> "Conectado"
                     else -> "Sin conexión"
                 },
-                if (estado.dispositivoConectado) Menta else Ambar
+                if (estado.dispositivoConectado)
+                    Menta else Ambar
             )
 
             FilaEstado(
                 Icons.Filled.Thermostat,
                 "Sensor de la sala",
-                if (hayMediciones)
+                if (haySala)
                     "%.1f °C · %s".format(
                         Locale.US,
                         estado.tempSala,
                         textoSala
                     )
-                else
-                    "Sin datos",
+                else "Sin datos",
                 colorSala
             )
 
             FilaEstado(
                 Icons.Filled.Thermostat,
                 "Sensor del tablero",
-                if (hayMediciones)
+                if (hayTablero)
                     "%.1f °C · %s".format(
                         Locale.US,
                         estado.tempTablero,
                         textoTablero
                     )
-                else
-                    "Sin datos",
+                else "Sin datos",
                 colorTablero
             )
 
             FilaEstado(
                 Icons.Filled.Bolt,
-                "Consumo estimado",
-                if (hayMediciones)
-                    "%.0f W · %.2f A".format(
-                        Locale.US,
-                        estado.potencia,
-                        estado.corriente
-                    )
-                else
-                    "Sin datos",
-                if (hayMediciones) Menta else TextoSecundario
+                "Potencia estimada",
+                if (hayPotencia)
+                    "%.0f W".format(Locale.US, estado.potencia)
+                else "Sin datos",
+                when {
+                    !hayPotencia -> TextoSecundario
+                    estado.datosHistoricos -> Ambar
+                    else -> Menta
+                }
+            )
+
+            FilaEstado(
+                Icons.Filled.Bolt,
+                "Corriente estimada",
+                if (hayCorriente)
+                    "%.2f A".format(Locale.US, estado.corriente)
+                else "Sin datos",
+                when {
+                    !hayCorriente -> TextoSecundario
+                    estado.datosHistoricos -> Ambar
+                    else -> Menta
+                }
             )
 
             FilaEstado(
@@ -775,6 +830,7 @@ fun HojaEstadoSistema(
         }
     }
 }
+
 
 
 @Composable

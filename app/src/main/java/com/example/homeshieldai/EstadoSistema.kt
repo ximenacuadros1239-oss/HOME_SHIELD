@@ -39,6 +39,7 @@ import com.example.homeshieldai.data.remote.model.HomeShieldResponse
 import com.example.homeshieldai.data.remote.model.AnomaliaDto
 import com.example.homeshieldai.data.remote.model.PrediccionDto
 import com.example.homeshieldai.viewmodel.HomeShieldUiState
+import java.time.Instant
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -47,7 +48,7 @@ fun formatoFecha(ts: Long): String {
     val mismoDia = hoy.get(Calendar.YEAR) == f.get(Calendar.YEAR) &&
             hoy.get(Calendar.DAY_OF_YEAR) == f.get(Calendar.DAY_OF_YEAR)
     return if (mismoDia) "Hoy, $hora"
-    else SimpleDateFormat("dd MMM, HH:mm", Locale("es", "PE")).format(Date(ts))
+    else SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("es-PE")).format(Date(ts))
 }
 
 class EstadoSistema : ViewModel() {
@@ -98,6 +99,30 @@ class EstadoSistema : ViewModel() {
     var medicionesDisponibles by mutableStateOf(false)
         private set
 
+    var salaDisponible by mutableStateOf(false)
+        private set
+
+    var tableroDisponible by mutableStateOf(false)
+        private set
+
+    var voltajeDisponible by mutableStateOf(false)
+        private set
+
+    var corrienteDisponible by mutableStateOf(false)
+        private set
+
+    var potenciaDisponible by mutableStateOf(false)
+        private set
+
+    var servidorConectado by mutableStateOf(false)
+        private set
+
+    private var moduloReportadoOnline by mutableStateOf(false)
+
+    private var fechaLecturaMs by mutableStateOf<Long?>(null)
+
+    private val limiteAntiguedadMs = 30_000L
+
     var consumoSimulado by mutableStateOf(true)
         private set
 
@@ -127,8 +152,15 @@ class EstadoSistema : ViewModel() {
 
     private var ultimaLecturaRegistrada: String? = null
 
+    val lecturaActualizada: Boolean
+        get() {
+            val fecha = fechaLecturaMs ?: return false
+            return (ahora - fecha) in 0L..limiteAntiguedadMs
+        }
+
     val datosHistoricos: Boolean
-        get() = medicionesDisponibles && !dispositivoConectado
+        get() = medicionesDisponibles &&
+                (!dispositivoConectado || !lecturaActualizada)
 
     private var alertaTempActiva = false
     private var avisoPres80 = false
@@ -240,11 +272,12 @@ class EstadoSistema : ViewModel() {
     }
 
     fun tick() {
-
         ahora = System.currentTimeMillis()
 
         if (modoDemostracion) {
             ejecutarSimulacion()
+        } else {
+            actualizarEstadoConexion()
         }
     }
 
@@ -323,6 +356,16 @@ class EstadoSistema : ViewModel() {
         medicionesDisponibles = false
         consumoSimulado = true
 
+        salaDisponible = false
+        tableroDisponible = false
+        voltajeDisponible = false
+        corrienteDisponible = false
+        potenciaDisponible = false
+
+        servidorConectado = false
+        moduloReportadoOnline = false
+        fechaLecturaMs = null
+
         ultimaActualizacionServidor = null
         ultimaConsultaServidor = null
         ultimaLecturaRegistrada = null
@@ -342,6 +385,34 @@ class EstadoSistema : ViewModel() {
         alertas.clear()
     }
 
+    private fun validarMedicion(valor: Double?): Float? {
+        return valor
+            ?.takeIf { it.isFinite() }
+            ?.toFloat()
+            ?.takeIf { it.isFinite() }
+    }
+
+    private fun validarMedicionElectrica(valor: Double?): Float? {
+        return validarMedicion(valor)?.takeIf { it >= 0f }
+    }
+
+    private fun convertirFecha(fecha: String?): Long? {
+        return fecha?.let {
+            runCatching {
+                Instant.parse(it).toEpochMilli()
+            }.getOrNull()
+        }
+    }
+
+    private fun actualizarEstadoConexion() {
+        if (modoDemostracion) return
+
+        dispositivoConectado =
+            servidorConectado &&
+                    moduloReportadoOnline &&
+                    lecturaActualizada
+    }
+
     fun aplicarMedicionesServidor(respuesta: HomeShieldResponse) {
 
         if (!respuesta.success || !respuesta.disponible) return
@@ -353,79 +424,99 @@ class EstadoSistema : ViewModel() {
             limpiarMedicionesServidor()
         }
 
-        datos.ambiente?.let {
-            tempSala = it.toFloat()
-        }
+        ahora = System.currentTimeMillis()
 
-        datos.tablero?.let {
-            tempTablero = it.toFloat()
-        }
+        // Validación individual de mediciones
+        val sala = validarMedicion(datos.ambiente)
+        val tablero = validarMedicion(datos.tablero)
+        val tension = validarMedicionElectrica(datos.voltaje)
+        val intensidad = validarMedicionElectrica(datos.corriente)
+        val potenciaValidada = validarMedicionElectrica(datos.potencia)
 
-        datos.voltaje?.let {
-            voltaje = it.toFloat()
-        }
+        salaDisponible = sala != null
+        tableroDisponible = tablero != null
+        voltajeDisponible = tension != null
+        corrienteDisponible = intensidad != null
+        potenciaDisponible = potenciaValidada != null
 
-        datos.corriente?.let {
-            corriente = it.toFloat()
-        }
-
-        datos.potencia?.let {
-            potencia = it.toFloat()
-        }
+        sala?.let { tempSala = it }
+        tablero?.let { tempTablero = it }
+        tension?.let { voltaje = it }
+        intensidad?.let { corriente = it }
+        potenciaValidada?.let { potencia = it }
 
         energiaAcumuladaServidor = datos.energia
+            ?.takeIf { it.isFinite() && it >= 0.0 }
 
         costoAcumuladoServidor = datos.costo
+            ?.takeIf { it.isFinite() && it >= 0.0 }
 
+        medicionesDisponibles =
+            salaDisponible ||
+                    tableroDisponible ||
+                    voltajeDisponible ||
+                    corrienteDisponible ||
+                    potenciaDisponible ||
+                    energiaAcumuladaServidor != null ||
+                    costoAcumuladoServidor != null
+
+        // Información del módulo
         estadoServidor = datos.estado
-
         estadoReleServidor = datos.rele
 
-        dispositivoConectado = datos.conexion.equals(
+        moduloReportadoOnline = datos.conexion.equals(
             "ONLINE",
             ignoreCase = true
         )
 
         consumoSimulado = datos.consumoSimulado
-            ?: !datos.modo.equals("CONSUMO_REAL", ignoreCase = true)
+            ?: !datos.modo.equals(
+                "CONSUMO_REAL",
+                ignoreCase = true
+            )
 
-        ultimaActualizacionServidor =
-            datos.ultimaActualizacion ?: respuesta.fecha
+        // Fecha real de la medición
+        ultimaActualizacionServidor = datos.ultimaActualizacion
 
+        fechaLecturaMs = convertirFecha(
+            ultimaActualizacionServidor
+        )
+
+        actualizarEstadoConexion()
+
+        // Resultados de Machine Learning
         anomaliaServidor = respuesta.anomalias
-
         prediccionServidor = respuesta.predicciones
 
-        medicionesDisponibles =
-            datos.ambiente != null && datos.tablero != null
-
+        // Evitar registros duplicados en el historial
         val fechaLectura = ultimaActualizacionServidor
 
         if (
             fechaLectura != null &&
+            fechaLecturaMs != null &&
             fechaLectura != ultimaLecturaRegistrada
         ) {
-
             fun agregarMedicion(
                 lista: MutableList<Float>,
-                valor: Double?
+                valor: Float?
             ) {
-                if (valor == null || !valor.isFinite()) return
+                if (valor == null) return
 
-                lista.add(valor.toFloat())
+                lista.add(valor)
 
                 if (lista.size > 60) {
                     lista.removeAt(0)
                 }
             }
 
-            agregarMedicion(histSala, datos.ambiente)
-            agregarMedicion(histTablero, datos.tablero)
-            agregarMedicion(histPotencia, datos.potencia)
+            agregarMedicion(histSala, sala)
+            agregarMedicion(histTablero, tablero)
+            agregarMedicion(histPotencia, potenciaValidada)
 
             ultimaLecturaRegistrada = fechaLectura
         }
     }
+
 
     fun actualizarDesdeMonitoreo(uiState: HomeShieldUiState) {
 
@@ -434,6 +525,8 @@ class EstadoSistema : ViewModel() {
             limpiarMedicionesServidor()
         }
 
+        ahora = System.currentTimeMillis()
+
         if (uiState.respuesta == null) {
 
             limpiarMedicionesServidor()
@@ -441,7 +534,6 @@ class EstadoSistema : ViewModel() {
         } else {
 
             aplicarMedicionesServidor(uiState.respuesta)
-
         }
 
         cargandoMediciones =
@@ -452,9 +544,19 @@ class EstadoSistema : ViewModel() {
         errorSync = uiState.error
 
         if (uiState.error != null) {
-            dispositivoConectado = false
+
+            servidorConectado = false
+
+        } else if (!cargandoMediciones) {
+
+            servidorConectado =
+                uiState.respuesta != null &&
+                        uiState.ultimaConsulta != null
         }
+
+        actualizarEstadoConexion()
     }
+
 
     private fun revisarTemperatura() {
         if (tempTablero >= tempAlerta && !alertaTempActiva) {
