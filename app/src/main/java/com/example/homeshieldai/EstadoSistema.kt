@@ -126,6 +126,12 @@ class EstadoSistema : ViewModel() {
     var dispositivoConectado by mutableStateOf(false)
     var ahora by mutableLongStateOf(System.currentTimeMillis())
     var errorSync by mutableStateOf<String?>(null)
+
+    var cargandoMediciones by mutableStateOf(false)
+
+    var actualizandoMediciones by mutableStateOf(false)
+
+    var sinMediciones by mutableStateOf(false)
     private var ultimaLecturaServidor: String? = null
     private var fechaLecturaServidor: Long? = null
     private var moduloOnline = false

@@ -88,7 +88,9 @@ fun PantallaInicio(
                 emergencia = estado.emergencia,
                 conectado = estado.dispositivoConectado,
                 anomaliaTermica = estado.analisisTermicoDisponible &&
-                        estado.resultadoAnomalia?.anomalia == true
+                        estado.resultadoAnomalia?.anomalia == true,
+                cargando = estado.cargandoMediciones,
+                sinDatos = estado.sinMediciones
             ) {
                 verEstado = true
             }
@@ -198,11 +200,19 @@ fun TarjetaProtegida(
     emergencia: Boolean,
     conectado: Boolean,
     anomaliaTermica: Boolean = false,
+    cargando: Boolean = false,
+    sinDatos: Boolean = false,
     onClick: () -> Unit
 ) {
-    val sinConexion = !conectado && !emergencia
+    val cargaInicial = cargando && !conectado && !emergencia
+    val estadoVacio = sinDatos && !emergencia && !cargaInicial
+
+    val sinConexion = !conectado && !emergencia &&
+            !cargaInicial && !estadoVacio
+
     val color = when {
         emergencia -> Peligro
+        cargaInicial || estadoVacio -> TextoSecundario
         sinConexion -> Ambar
         anomaliaTermica -> Ambar
         else -> Menta
@@ -231,6 +241,14 @@ fun TarjetaProtegida(
         fondo = when {
             emergencia -> Brush.horizontalGradient(
                 listOf(Peligro.copy(alpha = 0.6f), Peligro.copy(alpha = 0.25f)))
+
+            cargaInicial || estadoVacio -> Brush.horizontalGradient(
+                listOf(
+                    TextoSecundario.copy(alpha = 0.15f),
+                    TextoSecundario.copy(alpha = 0.05f)
+                )
+            )
+
             sinConexion || anomaliaTermica -> Brush.horizontalGradient(
                 listOf(
                     Ambar.copy(alpha = 0.35f),
@@ -243,22 +261,38 @@ fun TarjetaProtegida(
         onClick = onClick
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                when {
-                    emergencia -> Icons.Filled.Warning
-                    sinConexion -> Icons.Filled.CloudOff
-                    anomaliaTermica -> Icons.Filled.Warning
-                    else -> Icons.Filled.VerifiedUser
-                },
-                null, tint = TextoPrincipal, modifier = Modifier
-                    .size(56.dp)
-                    .graphicsLayer { scaleX = latido; scaleY = latido }
-            )
+            if (cargaInicial) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(56.dp),
+                    color = TextoPrincipal,
+                    strokeWidth = 3.dp
+                )
+            } else {
+                Icon(
+                    when {
+                        emergencia -> Icons.Filled.Warning
+                        estadoVacio -> Icons.Filled.Info
+                        sinConexion -> Icons.Filled.CloudOff
+                        anomaliaTermica -> Icons.Filled.Warning
+                        else -> Icons.Filled.VerifiedUser
+                    },
+                    null,
+                    tint = TextoPrincipal,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .graphicsLayer {
+                            scaleX = latido
+                            scaleY = latido
+                        }
+                )
+            }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
                         emergencia -> "Alerta de seguridad"
+                        cargaInicial -> "Conectando con tu dispositivo"
+                        estadoVacio -> "Esperando mediciones"
                         sinConexion -> "Sin conexión con tu dispositivo"
                         else -> "Tu casa está monitoreada"
                     },
@@ -268,6 +302,8 @@ fun TarjetaProtegida(
                 EstadoPunto(
                     when {
                         emergencia -> "Revisa el estado del sistema"
+                        cargaInicial -> "Obteniendo mediciones..."
+                        estadoVacio -> "Aún no hay datos disponibles"
                         sinConexion -> "Revisa la conexión"
                         anomaliaTermica -> "Comportamiento térmico inusual"
                         else -> "Todo en orden"

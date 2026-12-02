@@ -114,6 +114,14 @@ fun HomeShieldApp(destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
             }
 
             estado.errorSync = estadoMonitoreo.error
+
+            estado.cargandoMediciones = estadoMonitoreo.isLoading
+
+            estado.actualizandoMediciones = estadoMonitoreo.isRefreshing
+
+            estado.sinMediciones =
+                estadoMonitoreo.tipoError ==
+                        com.example.homeshieldai.data.remote.TipoError.SIN_DATOS
         }
     }
     HomeShieldAITheme(estado.modoTema) {
