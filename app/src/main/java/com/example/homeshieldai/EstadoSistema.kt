@@ -148,6 +148,24 @@ class EstadoSistema : ViewModel() {
     var anomaliaServidor by mutableStateOf<AnomaliaDto?>(null)
         private set
 
+    val analisisTermicoDisponible: Boolean
+        get() = anomaliaServidor != null
+
+    val analisisTermicoActualizado: Boolean
+        get() {
+            val fecha = convertirFecha(
+                anomaliaServidor?.fecha
+            ) ?: return false
+
+            return servidorConectado &&
+                    dispositivoConectado &&
+                    (ahora - fecha) in 0L..limiteAntiguedadMs
+        }
+
+    val anomaliaTermicaActual: Boolean
+        get() = analisisTermicoActualizado &&
+                anomaliaServidor?.anomalia == true
+
     var prediccionServidor by mutableStateOf<PrediccionDto?>(null)
         private set
 
@@ -414,6 +432,45 @@ class EstadoSistema : ViewModel() {
                     lecturaActualizada
     }
 
+    private fun validarAnomaliaServidor(
+        resultado: AnomaliaDto?
+    ): AnomaliaDto? {
+
+        resultado ?: return null
+
+        val distancia = resultado.distancia
+            ?: return null
+
+        val umbral = resultado.umbral
+            ?: return null
+
+        val muestras = resultado.muestras
+            ?: return null
+
+        if (!distancia.isFinite() || distancia < 0.0)
+            return null
+
+        if (!umbral.isFinite() || umbral <= 0.0)
+            return null
+
+        if (muestras <= 0)
+            return null
+
+        if (resultado.anomalia == null)
+            return null
+
+        if (validarMedicion(resultado.ambiente) == null)
+            return null
+
+        if (validarMedicion(resultado.tablero) == null)
+            return null
+
+        if (convertirFecha(resultado.fecha) == null)
+            return null
+
+        return resultado
+    }
+
     private fun sincronizarAlertasServidor(
         eventos: List<AlertaDto>?
     ) {
@@ -620,7 +677,10 @@ class EstadoSistema : ViewModel() {
         actualizarEstadoConexion()
 
         // Resultados de Machine Learning
-        anomaliaServidor = respuesta.anomalias
+        anomaliaServidor = validarAnomaliaServidor(
+            respuesta.anomalias
+        )
+
         prediccionServidor = respuesta.predicciones
 
         sincronizarAlertasServidor(datos.alertas)

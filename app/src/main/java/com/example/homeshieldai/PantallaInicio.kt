@@ -31,6 +31,7 @@ import java.util.Locale
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 
 private fun saludoSegunHora(): String {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -73,7 +74,11 @@ fun PantallaInicio(
     }
 
     val hayAvisos = estado.emergencia ||
-            estado.alertas.take(3).any { it.tono == Tono.PELIGRO || it.tono == Tono.PRECAUCION }
+            estado.anomaliaTermicaActual ||
+            estado.alertas.take(3).any {
+                it.tono == Tono.PELIGRO ||
+                        it.tono == Tono.PRECAUCION
+            }
     val primerNombre = estado.nombre.substringBefore(" ")
     val saludo = if (primerNombre.isBlank()) saludoSegunHora()
     else "${saludoSegunHora()}, $primerNombre"
@@ -125,6 +130,9 @@ fun PantallaInicio(
             }
         }
 
+        if (!estado.modoDemostracion) {
+            TarjetaAnalisisTermico(estado)
+        }
 
         Box(Modifier.fillMaxWidth().aparecer(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -159,6 +167,350 @@ fun PantallaInicio(
     }
 
     if (verEstado) HojaEstadoSistema(estado) { verEstado = false }
+}
+
+@Composable
+fun TarjetaAnalisisTermico(
+    estado: EstadoSistema
+) {
+    val resultado = estado.anomaliaServidor
+
+    var verDetalle by remember {
+        mutableStateOf(false)
+    }
+
+    val color = when {
+        resultado == null -> TextoSecundario
+
+        !estado.analisisTermicoActualizado -> Ambar
+
+        resultado.anomalia == true -> Ambar
+
+        else -> Menta
+    }
+
+    val tituloEstado = when {
+        resultado == null ->
+            "Análisis no disponible"
+
+        !estado.analisisTermicoActualizado ->
+            "Último análisis registrado"
+
+        resultado.anomalia == true ->
+            "Comportamiento térmico inusual"
+
+        else ->
+            "Comportamiento térmico habitual"
+    }
+
+    TarjetaVidrio(
+        modifier = Modifier.fillMaxWidth(),
+        colorBorde = color.copy(alpha = 0.45f),
+        fondo = Brush.verticalGradient(
+            listOf(
+                color.copy(alpha = 0.12f),
+                color.copy(alpha = 0.03f)
+            )
+        ),
+        onClick = {
+            if (resultado != null) {
+                verDetalle = true
+            }
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(color.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Psychology,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Análisis térmico inteligente",
+                    style = MaterialTheme.typography.titleMedium
+                )
+
+                Text(
+                    "Machine Learning · Mahalanobis",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextoSecundario
+                )
+            }
+
+            if (resultado != null) {
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = "Ver análisis",
+                    tint = TextoSecundario
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        EstadoPunto(tituloEstado, color)
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            when {
+                resultado == null ->
+                    "Esperando resultados del modelo térmico."
+
+                !estado.analisisTermicoActualizado ->
+                    if (resultado.anomalia == true)
+                        "El último análisis detectó un patrón inusual."
+                    else
+                        "El último análisis no detectó anomalías."
+
+                resultado.anomalia == true ->
+                    "La relación entre ambas temperaturas " +
+                            "se aleja del comportamiento aprendido."
+
+                else ->
+                    "Las temperaturas presentan un patrón " +
+                            "similar al aprendido por el modelo."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextoSecundario
+        )
+
+        resultado?.let { analisis ->
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                horizontalArrangement =
+                    Arrangement.spacedBy(12.dp)
+            ) {
+                MetricaAnalisisTermico(
+                    titulo = "Distancia",
+                    valor = analisis.distancia?.let {
+                        "%.2f".format(Locale.US, it)
+                    } ?: "--",
+                    color = color,
+                    modifier = Modifier.weight(1f)
+                )
+
+                MetricaAnalisisTermico(
+                    titulo = "Umbral",
+                    valor = analisis.umbral?.let {
+                        "%.2f".format(Locale.US, it)
+                    } ?: "--",
+                    color = TextoPrincipal,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                "${analisis.muestras ?: 0} muestras del modelo",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextoSecundario
+            )
+        }
+    }
+
+    if (verDetalle && resultado != null) {
+        HojaAnalisisTermico(estado) {
+            verDetalle = false
+        }
+    }
+}
+
+@Composable
+private fun MetricaAnalisisTermico(
+    titulo: String,
+    valor: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(SuperficieAlta.copy(alpha = 0.6f))
+            .padding(12.dp)
+    ) {
+        Text(
+            titulo,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextoSecundario
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        Text(
+            valor,
+            style = MaterialTheme.typography.titleLarge,
+            color = color,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HojaAnalisisTermico(
+    estado: EstadoSistema,
+    onCerrar: () -> Unit
+) {
+    val resultado = estado.anomaliaServidor ?: return
+
+    val color = when {
+        !estado.analisisTermicoActualizado -> Ambar
+        resultado.anomalia == true -> Ambar
+        else -> Menta
+    }
+
+    val fecha = resultado.fecha?.let {
+        runCatching {
+            fechaCompleta(
+                java.time.Instant.parse(it).toEpochMilli()
+            )
+        }.getOrDefault("Fecha no disponible")
+    } ?: "Fecha no disponible"
+
+    ModalBottomSheet(
+        onDismissRequest = onCerrar,
+        containerColor = Superficie
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "Análisis térmico",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Text(
+                "Detección de anomalías mediante Machine Learning",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextoSecundario
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            FilaEstado(
+                Icons.Filled.Psychology,
+                "Algoritmo",
+                resultado.algoritmo ?: "Mahalanobis",
+                Menta
+            )
+
+            FilaEstado(
+                Icons.Filled.Analytics,
+                "Resultado del análisis",
+                if (resultado.anomalia == true)
+                    "Anomalía detectada"
+                else
+                    "Sin anomalías detectadas",
+                color
+            )
+
+            FilaEstado(
+                Icons.Filled.Schedule,
+                "Vigencia",
+                if (estado.analisisTermicoActualizado)
+                    "Análisis actualizado"
+                else
+                    "Resultado histórico",
+                color
+            )
+
+            FilaEstado(
+                Icons.Filled.Thermostat,
+                "Temperatura de sala analizada",
+                resultado.ambiente?.let {
+                    "%.2f °C".format(Locale.US, it)
+                } ?: "Sin datos",
+                TextoPrincipal
+            )
+
+            FilaEstado(
+                Icons.Filled.Thermostat,
+                "Temperatura de tablero analizada",
+                resultado.tablero?.let {
+                    "%.2f °C".format(Locale.US, it)
+                } ?: "Sin datos",
+                TextoPrincipal
+            )
+
+            FilaEstado(
+                Icons.AutoMirrored.Filled.ShowChart,
+                "Distancia de Mahalanobis",
+                resultado.distancia?.let {
+                    "%.4f".format(Locale.US, it)
+                } ?: "Sin datos",
+                color
+            )
+
+            FilaEstado(
+                Icons.Filled.Tune,
+                "Umbral de detección",
+                resultado.umbral?.let {
+                    "%.2f".format(Locale.US, it)
+                } ?: "Sin datos",
+                TextoPrincipal
+            )
+
+            FilaEstado(
+                Icons.Filled.Storage,
+                "Muestras del modelo",
+                "${resultado.muestras ?: 0}",
+                TextoPrincipal
+            )
+
+            FilaEstado(
+                Icons.Filled.History,
+                "Fecha del análisis",
+                fecha,
+                TextoSecundario
+            )
+
+            TarjetaVidrio(
+                modifier = Modifier.fillMaxWidth(),
+                colorBorde = color.copy(alpha = 0.4f)
+            ) {
+                Text(
+                    "¿Qué significa este resultado?",
+                    style = MaterialTheme.typography.titleMedium
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    "El modelo analiza conjuntamente las " +
+                            "temperaturas de sala y tablero para " +
+                            "identificar patrones que se alejan " +
+                            "del comportamiento aprendido. Una " +
+                            "anomalía no confirma por sí sola " +
+                            "una falla eléctrica.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextoSecundario
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -728,7 +1080,7 @@ fun HojaEstadoSistema(
                     !estado.dispositivoConectado ->
                         "Esperando nuevas mediciones del módulo."
 
-                    estado.anomaliaServidor?.anomalia == true ->
+                    estado.anomaliaTermicaActual ->
                         "El análisis térmico reporta una anomalía."
 
                     else ->
