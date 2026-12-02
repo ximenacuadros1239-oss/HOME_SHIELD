@@ -855,6 +855,7 @@ class EstadoSistema : ViewModel() {
 
     // ---------- Control de dispositivos ----------
     fun alternarDispositivo(d: Dispositivo, encender: Boolean, origen: String = "la app") {
+        if (!modoDemostracion) return
         if (!d.configurado) return
         if (emergencia || !dispositivoConectado) return
         d.encendido = encender
@@ -867,6 +868,7 @@ class EstadoSistema : ViewModel() {
     }
 
     fun aplicarComando(c: Comando) {
+        if (!modoDemostracion) return
         when (c.tipo) {
             "toggle" -> dispositivo(c.id)?.let { alternarDispositivo(it, c.encender, "el widget") }
             "todo_off" -> apagarTodo()
@@ -874,6 +876,7 @@ class EstadoSistema : ViewModel() {
     }
 
     fun apagarTodo() {
+        if (!modoDemostracion) return
         if (!dispositivoConectado) return
         val encendidos = dispositivos.filter { it.encendido }
         if (encendidos.isEmpty()) return
@@ -889,6 +892,7 @@ class EstadoSistema : ViewModel() {
     }
 
     fun encenderTodo() {
+        if (!modoDemostracion) return
         if (emergencia || !dispositivoConectado) return
         val apagados = dispositivos.filter { !it.encendido && it.configurado }
         if (apagados.isEmpty()) return
@@ -901,10 +905,12 @@ class EstadoSistema : ViewModel() {
     }
 
     fun programarApagado(d: Dispositivo, minutos: Int) {
+        if (!modoDemostracion) return
         d.apagarEnMs = if (minutos > 0) System.currentTimeMillis() + minutos * 60_000L else 0L
     }
 
     fun configurarDispositivo(d: Dispositivo, nombre: String, tipo: TipoDispositivo, potencia: Int) {
+        if (!modoDemostracion) return
         val eraNuevo = !d.configurado
         d.nombre = nombre
         d.tipo = tipo
