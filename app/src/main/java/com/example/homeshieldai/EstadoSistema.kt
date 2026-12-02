@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import androidx.lifecycle.ViewModel
 import com.example.homeshieldai.data.remote.model.HomeShieldResponse
+import com.example.homeshieldai.data.remote.model.ConsumoDiarioDto
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -76,7 +77,21 @@ class EstadoSistema : ViewModel() {
     var corriente by mutableFloatStateOf(0.57f)
     var voltaje by mutableFloatStateOf(221f)
     var potencia by mutableFloatStateOf(126f)
-    var energiaHoy by mutableFloatStateOf(3.8f)
+    var energiaHoy by mutableFloatStateOf(0f)
+        private set
+
+    var energiaAyer by mutableStateOf<Float?>(null)
+        private set
+
+    var energiaSemana by mutableStateOf<Float?>(null)
+        private set
+
+    var estadisticasDisponibles by mutableStateOf(false)
+        private set
+
+    val historialConsumo = mutableStateListOf<ConsumoDiarioDto>()
+
+    private var ultimaFechaEstadisticas: String? = null
     var emergencia by mutableStateOf(false)
     var rearmePendiente by mutableStateOf(false)
     var dispositivoConectado by mutableStateOf(false)
@@ -125,13 +140,23 @@ class EstadoSistema : ViewModel() {
     var alGuardarTarifa: (() -> Unit)? = null
     val igv = 0.18f
 
-    var energiaMesPrevio by mutableFloatStateOf(92.6f)
-    val energiaMes: Float get() = energiaMesPrevio + energiaHoy
+    var energiaMes by mutableFloatStateOf(0f)
+        private set
 
     fun costoEnergia(kWh: Float): Float = kWh * tarifa
     fun costoTotal(kWh: Float): Float = (costoEnergia(kWh) + cargoFijo + alumbrado) * (1 + igv)
     val gastoHoy: Float get() = costoEnergia(energiaHoy) * (1 + igv)
     val gastoMes: Float get() = costoTotal(energiaMes)
+
+    val gastoAyer: Float?
+        get() = energiaAyer?.let {
+            costoEnergia(it) * (1 + igv)
+        }
+
+    val gastoSemana: Float?
+        get() = energiaSemana?.let {
+            costoEnergia(it) * (1 + igv)
+        }
 
     fun guardarTarifa() {
         tarifaConfigurada = true
@@ -194,8 +219,61 @@ class EstadoSistema : ViewModel() {
         agregar(histPotencia, potencia)
     }
 
+    private fun recibirEstadisticas(
+        respuesta: HomeShieldResponse
+    ) {
+        val estadisticas = respuesta.estadisticas ?: return
+        val fecha = estadisticas.fecha ?: return
+
+        if (fecha == ultimaFechaEstadisticas) return
+
+        fun convertir(valor: Double?): Float? =
+            valor?.toFloat()?.takeIf {
+                it.isFinite() && it >= 0f
+            }
+
+        val hoy = convertir(estadisticas.energiaHoy)
+        val mes = convertir(estadisticas.energiaMes)
+
+        energiaHoy = hoy ?: 0f
+        energiaAyer = convertir(estadisticas.energiaAyer)
+        energiaSemana = convertir(estadisticas.energiaSemana)
+        energiaMes = mes ?: 0f
+
+        estadisticasDisponibles = hoy != null && mes != null
+
+        historialConsumo.clear()
+
+        historialConsumo.addAll(
+            estadisticas.historial.orEmpty().filter {
+                it.fecha != null &&
+                        convertir(it.energia) != null
+            }
+        )
+
+        ultimaFechaEstadisticas = fecha
+
+        if (estadisticasDisponibles) {
+            revisarPresupuesto()
+        }
+
+        android.util.Log.d(
+            "HomeShieldConsumo",
+            "Hoy=$energiaHoy kWh | " +
+                    "Ayer=$energiaAyer kWh | " +
+                    "Semana=$energiaSemana kWh | " +
+                    "Mes=$energiaMes kWh | " +
+                    "Gasto mensual=S/ $gastoMes | " +
+                    "Historial=${historialConsumo.size}"
+        )
+    }
+
     fun recibirMediciones(respuesta: HomeShieldResponse) {
-        if (!respuesta.success || !respuesta.disponible) return
+        if (!respuesta.success) return
+
+        recibirEstadisticas(respuesta)
+
+        if (!respuesta.disponible) return
 
         val datos = respuesta.datos ?: return
 
