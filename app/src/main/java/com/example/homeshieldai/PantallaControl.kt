@@ -29,22 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 @Composable
-fun PantallaControl(
-    estado: EstadoSistema,
-    onAbrir: (Int) -> Unit
-) {
-    if (estado.modoDemostracion) {
-        PantallaControlDemo(estado, onAbrir)
-    } else {
-        PantallaControlServidor(estado)
-    }
-}
-
-@Composable
-private fun PantallaControlDemo(
-    estado: EstadoSistema,
-    onAbrir: (Int) -> Unit
-) {
+fun PantallaControl(estado: EstadoSistema, onAbrir: (Int) -> Unit) {
     var configurando by remember { mutableStateOf<Dispositivo?>(null) }
     var porEncender by remember { mutableStateOf<Dispositivo?>(null) }
     var confirmarTodo by remember { mutableStateOf(false) }
@@ -60,17 +45,7 @@ private fun PantallaControlDemo(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        CabeceraPantalla(
-            "Control",
-            "Demostración de dispositivos",
-            estado
-        )
-
-        Aviso(
-            "Los dispositivos de esta vista son de demostración.",
-            Info,
-            Icons.Filled.Info
-        )
+        CabeceraPantalla("Control", "Enciende y programa tus aparatos", estado)
 
         if (estado.emergencia) {
             Aviso(
@@ -152,7 +127,7 @@ private fun PantallaControlDemo(
         }
 
         Text(
-            "Esta vista permite demostrar las funciones de control, programación y estimación de consumo de los dispositivos.",
+            "Tu módulo Home Shield detecta los dispositivos conectados y los muestra aquí. El consumo de cada aparato es aproximado; el medidor mide el total de tu casa.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextoSecundario,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -197,224 +172,6 @@ private fun PantallaControlDemo(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun PantallaControlServidor(
-    estado: EstadoSistema
-) {
-    val colorConexion = when {
-        estado.dispositivoConectado -> Menta
-        estado.cargandoMediciones -> TextoSecundario
-        else -> Ambar
-    }
-
-    val textoConexion = when {
-        estado.dispositivoConectado ->
-            "Módulo conectado"
-
-        estado.cargandoMediciones &&
-                !estado.medicionesDisponibles ->
-            "Consultando conexión"
-
-        else ->
-            "Módulo sin conexión"
-    }
-
-    val rele = estado.estadoReleServidor
-        ?.trim()
-        ?.uppercase(Locale.ROOT)
-
-    val textoRele = when (rele) {
-        "ON" -> "Encendido"
-        "OFF" -> "Apagado"
-        else -> "Sin información"
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                horizontal = 16.dp,
-                vertical = 12.dp
-            ),
-        verticalArrangement =
-            Arrangement.spacedBy(12.dp)
-    ) {
-        CabeceraPantalla(
-            "Control",
-            "Estado de tu módulo Home Shield",
-            estado
-        )
-
-        IndicadorSincronizacion(estado)
-
-        TarjetaVidrio(
-            modifier = Modifier.fillMaxWidth(),
-            colorBorde = colorConexion.copy(
-                alpha = 0.5f
-            )
-        ) {
-            Row(
-                verticalAlignment =
-                    Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            colorConexion.copy(alpha = 0.15f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Filled.Sensors,
-                        contentDescription = null,
-                        tint = colorConexion,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(12.dp))
-
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Home Shield",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-
-                    Spacer(Modifier.height(4.dp))
-
-                    EstadoPunto(
-                        textoConexion,
-                        colorConexion
-                    )
-
-                    Text(
-                        "Módulo de monitoreo ESP32",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextoSecundario
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            HorizontalDivider(
-                color = Borde
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            FilaEstado(
-                Icons.Filled.Cloud,
-                "Servidor",
-                if (estado.servidorConectado)
-                    "Conectado"
-                else
-                    "Sin conexión",
-                if (estado.servidorConectado)
-                    Menta
-                else
-                    Ambar
-            )
-
-            FilaEstado(
-                Icons.Filled.Bolt,
-                "Potencia estimada",
-                if (estado.potenciaDisponible)
-                    "%.0f W".format(
-                        Locale.US,
-                        estado.potencia
-                    )
-                else
-                    "Sin datos",
-                TextoSecundario
-            )
-
-            FilaEstado(
-                Icons.Filled.PowerSettingsNew,
-                "Estado reportado del relé virtual",
-                textoRele,
-                TextoSecundario
-            )
-
-            if (estado.datosHistoricos) {
-                Text(
-                    "Información de la última lectura registrada.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ambar
-                )
-            }
-        }
-
-        Aviso(
-            "El control remoto no está habilitado actualmente.",
-            Ambar,
-            Icons.Filled.Info
-        )
-
-        TarjetaVidrio(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp),
-                horizontalAlignment =
-                    Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            Menta.copy(alpha = 0.12f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Filled.Power,
-                        contentDescription = null,
-                        tint = Menta,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                Text(
-                    "Dispositivos del hogar",
-                    style = MaterialTheme.typography.titleLarge
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    "No hay dispositivos controlables registrados.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextoSecundario,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    "El monitoreo de temperaturas y las " +
-                            "estimaciones de consumo funcionan " +
-                            "independientemente del control de aparatos.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextoSecundario,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(
-                        horizontal = 12.dp
-                    )
-                )
-            }
-        }
     }
 }
 

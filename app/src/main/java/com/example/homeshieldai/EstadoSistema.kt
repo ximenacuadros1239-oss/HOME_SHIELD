@@ -34,13 +34,6 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import androidx.lifecycle.ViewModel
-import com.example.homeshieldai.data.FuenteDatos
-import com.example.homeshieldai.data.remote.model.HomeShieldResponse
-import com.example.homeshieldai.data.remote.model.AnomaliaDto
-import com.example.homeshieldai.data.remote.model.PrediccionDto
-import com.example.homeshieldai.viewmodel.HomeShieldUiState
-import java.time.Instant
-import com.example.homeshieldai.data.remote.model.AlertaDto
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -49,7 +42,7 @@ fun formatoFecha(ts: Long): String {
     val mismoDia = hoy.get(Calendar.YEAR) == f.get(Calendar.YEAR) &&
             hoy.get(Calendar.DAY_OF_YEAR) == f.get(Calendar.DAY_OF_YEAR)
     return if (mismoDia) "Hoy, $hora"
-    else SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("es-PE")).format(Date(ts))
+    else SimpleDateFormat("dd MMM, HH:mm", Locale("es", "PE")).format(Date(ts))
 }
 
 class EstadoSistema : ViewModel() {
@@ -76,13 +69,7 @@ class EstadoSistema : ViewModel() {
     var modoTema by mutableStateOf(ModoTema.SISTEMA)
     var alCambiarTema: ((ModoTema) -> Unit)? = null
 
-    // ---------- Fuente de datos y lecturas ----------
-
-    var fuenteDatos by mutableStateOf(FuenteDatos.DEMOSTRACION)
-        private set
-
-    val modoDemostracion: Boolean
-        get() = fuenteDatos == FuenteDatos.DEMOSTRACION
+    // ---------- Lecturas (de demostración) ----------
     var tempSala by mutableFloatStateOf(24.5f)
     var tempTablero by mutableFloatStateOf(31.0f)
     var corriente by mutableFloatStateOf(0.57f)
@@ -94,93 +81,6 @@ class EstadoSistema : ViewModel() {
     var dispositivoConectado by mutableStateOf(true)
     var ahora by mutableLongStateOf(System.currentTimeMillis())
     var errorSync by mutableStateOf<String?>(null)
-    var cargandoMediciones by mutableStateOf(false)
-        private set
-
-    var medicionesDisponibles by mutableStateOf(false)
-        private set
-
-    var salaDisponible by mutableStateOf(false)
-        private set
-
-    var tableroDisponible by mutableStateOf(false)
-        private set
-
-    var voltajeDisponible by mutableStateOf(false)
-        private set
-
-    var corrienteDisponible by mutableStateOf(false)
-        private set
-
-    var potenciaDisponible by mutableStateOf(false)
-        private set
-
-    var servidorConectado by mutableStateOf(false)
-        private set
-
-    private var moduloReportadoOnline by mutableStateOf(false)
-
-    private var fechaLecturaMs by mutableStateOf<Long?>(null)
-
-    private val limiteAntiguedadMs = 30_000L
-
-    var consumoSimulado by mutableStateOf(true)
-        private set
-
-    var ultimaActualizacionServidor by mutableStateOf<String?>(null)
-        private set
-
-    var ultimaConsultaServidor by mutableStateOf<Long?>(null)
-        private set
-
-    var energiaAcumuladaServidor by mutableStateOf<Double?>(null)
-        private set
-
-    var costoAcumuladoServidor by mutableStateOf<Double?>(null)
-        private set
-
-    var estadoServidor by mutableStateOf<String?>(null)
-        private set
-
-    var estadoReleServidor by mutableStateOf<String?>(null)
-        private set
-
-    var anomaliaServidor by mutableStateOf<AnomaliaDto?>(null)
-        private set
-
-    val analisisTermicoDisponible: Boolean
-        get() = anomaliaServidor != null
-
-    val analisisTermicoActualizado: Boolean
-        get() {
-            val fecha = convertirFecha(
-                anomaliaServidor?.fecha
-            ) ?: return false
-
-            return servidorConectado &&
-                    dispositivoConectado &&
-                    (ahora - fecha) in 0L..limiteAntiguedadMs
-        }
-
-    val anomaliaTermicaActual: Boolean
-        get() = analisisTermicoActualizado &&
-                anomaliaServidor?.anomalia == true
-
-    var prediccionServidor by mutableStateOf<PrediccionDto?>(null)
-        private set
-
-    private var ultimaLecturaRegistrada: String? = null
-
-    val lecturaActualizada: Boolean
-        get() {
-            val fecha = fechaLecturaMs ?: return false
-            return (ahora - fecha) in 0L..limiteAntiguedadMs
-        }
-
-    val datosHistoricos: Boolean
-        get() = medicionesDisponibles &&
-                (!dispositivoConectado || !lecturaActualizada)
-
     private var alertaTempActiva = false
     private var avisoPres80 = false
     private var avisoPres100 = false
@@ -290,470 +190,27 @@ class EstadoSistema : ViewModel() {
         agregar(histPotencia, potencia)
     }
 
+    // ---------- Motor de demostración ----------
     fun tick() {
         ahora = System.currentTimeMillis()
-
-        if (modoDemostracion) {
-            ejecutarSimulacion()
-        } else {
-            actualizarEstadoConexion()
-        }
-    }
-
-    private fun ejecutarSimulacion() {
-
         if (!dispositivoConectado) return
 
-        tempSala = (
-                tempSala + Random.nextFloat() * 0.3f - 0.15f
-                ).coerceIn(22f, 27f)
-
-        tempTablero = (
-                tempTablero + Random.nextFloat() * 0.5f - 0.25f
-                ).coerceIn(29f, 33.5f)
-
+        tempSala = (tempSala + Random.nextFloat() * 0.3f - 0.15f).coerceIn(22f, 27f)
+        tempTablero = (tempTablero + Random.nextFloat() * 0.5f - 0.25f).coerceIn(29f, 33.5f)
         voltaje = 219f + Random.nextFloat() * 4f
 
         revisarAutomatismos()
 
         val carga = if (emergencia) 0 else
-            6 + dispositivos.filter { it.encendido }
-                .sumOf { it.potenciaW }
-
-        potencia = if (emergencia) 0f else
-            carga * (0.97f + Random.nextFloat() * 0.06f)
-
+            6 + dispositivos.filter { it.encendido }.sumOf { it.potenciaW }
+        potencia = if (emergencia) 0f else carga * (0.97f + Random.nextFloat() * 0.06f)
         corriente = potencia / voltaje
-
         energiaHoy += potencia / 1000f * (2f / 3600f)
-
         registrarHistorial()
 
         revisarTemperatura()
-
         revisarPresupuesto()
     }
-
-    fun cambiarFuenteDatos(nuevaFuente: FuenteDatos) {
-
-        if (fuenteDatos == nuevaFuente) return
-
-        fuenteDatos = nuevaFuente
-
-        histSala.clear()
-        histTablero.clear()
-        histPotencia.clear()
-
-        alertas.clear()
-
-        alertaTempActiva = false
-        avisoPres80 = false
-        avisoPres100 = false
-
-        dispositivoConectado = false
-        errorSync = null
-    }
-
-    fun limpiarMedicionesServidor() {
-
-        tempSala = 0f
-        tempTablero = 0f
-        voltaje = 0f
-        corriente = 0f
-        potencia = 0f
-
-        energiaHoy = 0f
-        energiaMesPrevio = 0f
-
-        energiaAcumuladaServidor = null
-        costoAcumuladoServidor = null
-
-        emergencia = false
-        rearmePendiente = false
-        dispositivoConectado = false
-
-        medicionesDisponibles = false
-        consumoSimulado = true
-
-        salaDisponible = false
-        tableroDisponible = false
-        voltajeDisponible = false
-        corrienteDisponible = false
-        potenciaDisponible = false
-
-        servidorConectado = false
-        moduloReportadoOnline = false
-        fechaLecturaMs = null
-
-        ultimaActualizacionServidor = null
-        ultimaConsultaServidor = null
-        ultimaLecturaRegistrada = null
-
-        estadoServidor = null
-        estadoReleServidor = null
-
-        anomaliaServidor = null
-        prediccionServidor = null
-
-        cargandoMediciones = false
-        errorSync = null
-
-        histSala.clear()
-        histTablero.clear()
-        histPotencia.clear()
-        alertas.clear()
-    }
-
-    private fun validarMedicion(valor: Double?): Float? {
-        return valor
-            ?.takeIf { it.isFinite() }
-            ?.toFloat()
-            ?.takeIf { it.isFinite() }
-    }
-
-    private fun validarMedicionElectrica(valor: Double?): Float? {
-        return validarMedicion(valor)?.takeIf { it >= 0f }
-    }
-
-    private fun convertirFecha(fecha: String?): Long? {
-        return fecha?.let {
-            runCatching {
-                Instant.parse(it).toEpochMilli()
-            }.getOrNull()
-        }
-    }
-
-    private fun actualizarEstadoConexion() {
-        if (modoDemostracion) return
-
-        dispositivoConectado =
-            servidorConectado &&
-                    moduloReportadoOnline &&
-                    lecturaActualizada
-    }
-
-    private fun validarAnomaliaServidor(
-        resultado: AnomaliaDto?
-    ): AnomaliaDto? {
-
-        resultado ?: return null
-
-        val distancia = resultado.distancia
-            ?: return null
-
-        val umbral = resultado.umbral
-            ?: return null
-
-        val muestras = resultado.muestras
-            ?: return null
-
-        if (!distancia.isFinite() || distancia < 0.0)
-            return null
-
-        if (!umbral.isFinite() || umbral <= 0.0)
-            return null
-
-        if (muestras <= 0)
-            return null
-
-        if (resultado.anomalia == null)
-            return null
-
-        if (validarMedicion(resultado.ambiente) == null)
-            return null
-
-        if (validarMedicion(resultado.tablero) == null)
-            return null
-
-        if (convertirFecha(resultado.fecha) == null)
-            return null
-
-        return resultado
-    }
-
-    private fun sincronizarAlertasServidor(
-        eventos: List<AlertaDto>?
-    ) {
-        if (eventos == null) return
-
-        val nuevasAlertas = eventos
-            .distinctBy {
-                listOf(
-                    it.fecha,
-                    it.nivel,
-                    it.titulo,
-                    it.sensor,
-                    it.temperatura
-                )
-            }
-            .mapIndexedNotNull { indice, evento ->
-
-                val fecha = convertirFecha(evento.fecha)
-                    ?: return@mapIndexedNotNull null
-
-                val titulo = evento.titulo
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Evento del sistema"
-
-                val sensor = evento.sensor.orEmpty()
-
-                val esTemperatura =
-                    evento.temperatura != null ||
-                            titulo.contains("temperatura", true) ||
-                            sensor.equals("Ambiente", true) ||
-                            sensor.equals("Tablero", true)
-
-                val esElectrica =
-                    titulo.contains("corriente", true) ||
-                            titulo.contains("voltaje", true) ||
-                            titulo.contains("sobrecarga", true) ||
-                            titulo.contains("consumo", true)
-
-                val categoria = when {
-                    esTemperatura -> Categoria.TEMPERATURA
-                    esElectrica -> Categoria.ELECTRICA
-                    else -> Categoria.GENERAL
-                }
-
-                val tono = when (
-                    evento.nivel?.trim()?.uppercase()
-                ) {
-                    "CRITICO", "CRÍTICO", "PELIGRO",
-                    "EMERGENCIA", "ERROR" -> Tono.PELIGRO
-
-                    "ADVERTENCIA", "PRECAUCION",
-                    "PRECAUCIÓN", "WARNING" -> Tono.PRECAUCION
-
-                    "NORMAL", "OK" -> Tono.NORMAL
-
-                    else -> Tono.INFO
-                }
-
-                val temperatura = evento.temperatura
-                    ?.takeIf { it.isFinite() }
-
-                val mensaje = buildString {
-                    if (sensor.isNotBlank()) {
-                        append("Sensor: $sensor. ")
-                    }
-
-                    temperatura?.let {
-                        append(
-                            "Temperatura registrada: %.2f °C."
-                                .format(Locale.US, it)
-                        )
-                    }
-
-                    if (isBlank()) {
-                        append("Evento registrado por Home Shield.")
-                    }
-                }.trim()
-
-                val icono = when (categoria) {
-                    Categoria.TEMPERATURA -> Icons.Filled.Thermostat
-                    Categoria.ELECTRICA -> Icons.Filled.Bolt
-                    Categoria.GENERAL -> Icons.Filled.Info
-                }
-
-                val accion = when (categoria) {
-                    Categoria.TEMPERATURA ->
-                        if (sensor.equals("Tablero", true))
-                            AccionAlerta.VER_TABLERO
-                        else null
-
-                    Categoria.ELECTRICA ->
-                        AccionAlerta.VER_CONSUMO
-
-                    Categoria.GENERAL -> null
-                }
-
-                val consejo = when {
-                    tono == Tono.PELIGRO ->
-                        "Solicita una revisión profesional si " +
-                                "existe una condición de riesgo."
-
-                    categoria == Categoria.TEMPERATURA &&
-                            tono == Tono.PRECAUCION ->
-                        "Revisa la evolución de la temperatura " +
-                                "y presta atención a nuevas alertas."
-
-                    categoria == Categoria.ELECTRICA ->
-                        "Consulta las estimaciones de consumo " +
-                                "y su evolución."
-
-                    else -> null
-                }
-
-                Alerta(
-                    titulo = titulo,
-                    mensaje = mensaje,
-                    tiempo = formatoFecha(fecha),
-                    categoria = categoria,
-                    tono = tono,
-                    icono = icono,
-                    id = -(indice.toLong() + 1L),
-                    ts = fecha,
-                    accion = accion,
-                    consejo = consejo
-                )
-            }
-            .sortedByDescending { it.ts }
-
-        if (alertas.toList() != nuevasAlertas) {
-            alertas.clear()
-            alertas.addAll(nuevasAlertas)
-        }
-    }
-
-    fun aplicarMedicionesServidor(respuesta: HomeShieldResponse) {
-
-        if (!respuesta.success || !respuesta.disponible) return
-
-        val datos = respuesta.datos ?: return
-
-        if (modoDemostracion) {
-            cambiarFuenteDatos(FuenteDatos.SERVIDOR)
-            limpiarMedicionesServidor()
-        }
-
-        ahora = System.currentTimeMillis()
-
-        // Validación individual de mediciones
-        val sala = validarMedicion(datos.ambiente)
-        val tablero = validarMedicion(datos.tablero)
-        val tension = validarMedicionElectrica(datos.voltaje)
-        val intensidad = validarMedicionElectrica(datos.corriente)
-        val potenciaValidada = validarMedicionElectrica(datos.potencia)
-
-        salaDisponible = sala != null
-        tableroDisponible = tablero != null
-        voltajeDisponible = tension != null
-        corrienteDisponible = intensidad != null
-        potenciaDisponible = potenciaValidada != null
-
-        sala?.let { tempSala = it }
-        tablero?.let { tempTablero = it }
-        tension?.let { voltaje = it }
-        intensidad?.let { corriente = it }
-        potenciaValidada?.let { potencia = it }
-
-        energiaAcumuladaServidor = datos.energia
-            ?.takeIf { it.isFinite() && it >= 0.0 }
-
-        costoAcumuladoServidor = datos.costo
-            ?.takeIf { it.isFinite() && it >= 0.0 }
-
-        medicionesDisponibles =
-            salaDisponible ||
-                    tableroDisponible ||
-                    voltajeDisponible ||
-                    corrienteDisponible ||
-                    potenciaDisponible ||
-                    energiaAcumuladaServidor != null ||
-                    costoAcumuladoServidor != null
-
-        // Información del módulo
-        estadoServidor = datos.estado
-        estadoReleServidor = datos.rele
-
-        moduloReportadoOnline = datos.conexion.equals(
-            "ONLINE",
-            ignoreCase = true
-        )
-
-        consumoSimulado = datos.consumoSimulado
-            ?: !datos.modo.equals(
-                "CONSUMO_REAL",
-                ignoreCase = true
-            )
-
-        // Fecha real de la medición
-        ultimaActualizacionServidor = datos.ultimaActualizacion
-
-        fechaLecturaMs = convertirFecha(
-            ultimaActualizacionServidor
-        )
-
-        actualizarEstadoConexion()
-
-        // Resultados de Machine Learning
-        anomaliaServidor = validarAnomaliaServidor(
-            respuesta.anomalias
-        )
-
-        prediccionServidor = respuesta.predicciones
-
-        sincronizarAlertasServidor(datos.alertas)
-
-        // Evitar registros duplicados en el historial
-        val fechaLectura = ultimaActualizacionServidor
-
-        if (
-            fechaLectura != null &&
-            fechaLecturaMs != null &&
-            fechaLectura != ultimaLecturaRegistrada
-        ) {
-            fun agregarMedicion(
-                lista: MutableList<Float>,
-                valor: Float?
-            ) {
-                if (valor == null) return
-
-                lista.add(valor)
-
-                if (lista.size > 60) {
-                    lista.removeAt(0)
-                }
-            }
-
-            agregarMedicion(histSala, sala)
-            agregarMedicion(histTablero, tablero)
-            agregarMedicion(histPotencia, potenciaValidada)
-
-            ultimaLecturaRegistrada = fechaLectura
-        }
-    }
-
-
-    fun actualizarDesdeMonitoreo(uiState: HomeShieldUiState) {
-
-        if (modoDemostracion) {
-            cambiarFuenteDatos(FuenteDatos.SERVIDOR)
-            limpiarMedicionesServidor()
-        }
-
-        ahora = System.currentTimeMillis()
-
-        if (uiState.respuesta == null) {
-
-            limpiarMedicionesServidor()
-
-        } else {
-
-            aplicarMedicionesServidor(uiState.respuesta)
-        }
-
-        cargandoMediciones =
-            uiState.isLoading || uiState.isRefreshing
-
-        ultimaConsultaServidor = uiState.ultimaConsulta
-
-        errorSync = uiState.error
-
-        if (uiState.error != null) {
-
-            servidorConectado = false
-
-        } else if (!cargandoMediciones) {
-
-            servidorConectado =
-                uiState.respuesta != null &&
-                        uiState.ultimaConsulta != null
-        }
-
-        actualizarEstadoConexion()
-    }
-
 
     private fun revisarTemperatura() {
         if (tempTablero >= tempAlerta && !alertaTempActiva) {
@@ -855,7 +312,6 @@ class EstadoSistema : ViewModel() {
 
     // ---------- Control de dispositivos ----------
     fun alternarDispositivo(d: Dispositivo, encender: Boolean, origen: String = "la app") {
-        if (!modoDemostracion) return
         if (!d.configurado) return
         if (emergencia || !dispositivoConectado) return
         d.encendido = encender
@@ -868,7 +324,6 @@ class EstadoSistema : ViewModel() {
     }
 
     fun aplicarComando(c: Comando) {
-        if (!modoDemostracion) return
         when (c.tipo) {
             "toggle" -> dispositivo(c.id)?.let { alternarDispositivo(it, c.encender, "el widget") }
             "todo_off" -> apagarTodo()
@@ -876,7 +331,6 @@ class EstadoSistema : ViewModel() {
     }
 
     fun apagarTodo() {
-        if (!modoDemostracion) return
         if (!dispositivoConectado) return
         val encendidos = dispositivos.filter { it.encendido }
         if (encendidos.isEmpty()) return
@@ -892,7 +346,6 @@ class EstadoSistema : ViewModel() {
     }
 
     fun encenderTodo() {
-        if (!modoDemostracion) return
         if (emergencia || !dispositivoConectado) return
         val apagados = dispositivos.filter { !it.encendido && it.configurado }
         if (apagados.isEmpty()) return
@@ -905,12 +358,10 @@ class EstadoSistema : ViewModel() {
     }
 
     fun programarApagado(d: Dispositivo, minutos: Int) {
-        if (!modoDemostracion) return
         d.apagarEnMs = if (minutos > 0) System.currentTimeMillis() + minutos * 60_000L else 0L
     }
 
     fun configurarDispositivo(d: Dispositivo, nombre: String, tipo: TipoDispositivo, potencia: Int) {
-        if (!modoDemostracion) return
         val eraNuevo = !d.configurado
         d.nombre = nombre
         d.tipo = tipo

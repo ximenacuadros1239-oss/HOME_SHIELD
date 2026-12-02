@@ -31,7 +31,6 @@ import java.util.Locale
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.material.icons.automirrored.filled.ShowChart
 
 private fun saludoSegunHora(): String {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -52,33 +51,10 @@ fun PantallaInicio(
     onConsumo: () -> Unit
 ) {
     var verEstado by remember { mutableStateOf(false) }
-    val haySala =
-        estado.modoDemostracion || estado.salaDisponible
-
-    val hayTablero =
-        estado.modoDemostracion || estado.tableroDisponible
-
-    val hayPotencia =
-        estado.modoDemostracion || estado.potenciaDisponible
-
-    val (textoSala, colorSala) = when {
-        !haySala -> "Sin datos" to TextoSecundario
-        estado.datosHistoricos -> "Última lectura" to Ambar
-        else -> estadoTemp(estado.tempSala, estado.tempAlerta)
-    }
-
-    val (textoTablero, colorTablero) = when {
-        !hayTablero -> "Sin datos" to TextoSecundario
-        estado.datosHistoricos -> "Última lectura" to Ambar
-        else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
-    }
-
+    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
+    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
     val hayAvisos = estado.emergencia ||
-            estado.anomaliaTermicaActual ||
-            estado.alertas.take(3).any {
-                it.tono == Tono.PELIGRO ||
-                        it.tono == Tono.PRECAUCION
-            }
+            estado.alertas.take(3).any { it.tono == Tono.PELIGRO || it.tono == Tono.PRECAUCION }
     val primerNombre = estado.nombre.substringBefore(" ")
     val saludo = if (primerNombre.isBlank()) saludoSegunHora()
     else "${saludoSegunHora()}, $primerNombre"
@@ -100,64 +76,29 @@ fun PantallaInicio(
         Box(Modifier.fillMaxWidth().aparecer(1)) {
             TarjetaProtegida(estado.emergencia, estado.dispositivoConectado) { verEstado = true }
         }
-
-        if (!estado.modoDemostracion) {
-            IndicadorSincronizacion(estado)
-        }
-
         Box(Modifier.fillMaxWidth().aparecer(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-
                 TarjetaSensor(
-                    "Sala",
-                    if (haySala)
-                        "%.1f °C".format(Locale.US, estado.tempSala)
-                    else "-- °C",
-                    textoSala,
-                    colorSala,
-                    Modifier.weight(1f)
+                    "Sala", "%.1f °C".format(Locale.US, estado.tempSala),
+                    textoSala, colorSala, Modifier.weight(1f)
                 ) { onSensor("sala") }
-
                 TarjetaSensor(
-                    "Tablero",
-                    if (hayTablero)
-                        "%.1f °C".format(Locale.US, estado.tempTablero)
-                    else "-- °C",
-                    textoTablero,
-                    colorTablero,
-                    Modifier.weight(1f)
+                    "Tablero", "%.1f °C".format(Locale.US, estado.tempTablero),
+                    textoTablero, colorTablero, Modifier.weight(1f)
                 ) { onSensor("tablero") }
             }
         }
-
-        if (!estado.modoDemostracion) {
-            TarjetaAnalisisTermico(estado)
-        }
-
         Box(Modifier.fillMaxWidth().aparecer(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-
                 TarjetaDato(
-                    icono = Icons.Filled.Bolt,
-                    titulo = "Potencia estimada",
-                    valor = "-- W",
-                    modifier = Modifier.weight(1f),
-                    numero = if (hayPotencia) estado.potencia else null,
-                    formato = { "%.0f W".format(Locale.US, it) }
+                    Icons.Filled.Bolt, "Consumo en vivo", "",
+                    Modifier.weight(1f),
+                    numero = estado.potencia, formato = { "%.0f W".format(Locale.US, it) }
                 ) { onSensor("consumo") }
-
                 TarjetaDato(
-                    icono = Icons.Filled.Payments,
-                    titulo = "Costo estimado",
-                    valor = "S/ --",
-                    modifier = Modifier.weight(1f),
-                    numero = if (estado.modoDemostracion)
-                        estado.gastoHoy
-                    else
-                        estado.costoAcumuladoServidor
-                            ?.toFloat()
-                            ?.takeIf { it.isFinite() },
-                    formato = { "S/ %.2f".format(Locale.US, it) }
+                    Icons.Filled.Payments, "Gasto de hoy", "",
+                    Modifier.weight(1f),
+                    numero = estado.gastoHoy, formato = { "S/ %.2f".format(Locale.US, it) }
                 )
             }
         }
@@ -167,436 +108,6 @@ fun PantallaInicio(
     }
 
     if (verEstado) HojaEstadoSistema(estado) { verEstado = false }
-}
-
-@Composable
-fun TarjetaAnalisisTermico(
-    estado: EstadoSistema
-) {
-    val resultado = estado.anomaliaServidor
-
-    var verDetalle by remember {
-        mutableStateOf(false)
-    }
-
-    val color = when {
-        resultado == null -> TextoSecundario
-
-        !estado.analisisTermicoActualizado -> Ambar
-
-        resultado.anomalia == true -> Ambar
-
-        else -> Menta
-    }
-
-    val tituloEstado = when {
-        resultado == null ->
-            "Análisis no disponible"
-
-        !estado.analisisTermicoActualizado ->
-            "Último análisis registrado"
-
-        resultado.anomalia == true ->
-            "Comportamiento térmico inusual"
-
-        else ->
-            "Comportamiento térmico habitual"
-    }
-
-    TarjetaVidrio(
-        modifier = Modifier.fillMaxWidth(),
-        colorBorde = color.copy(alpha = 0.45f),
-        fondo = Brush.verticalGradient(
-            listOf(
-                color.copy(alpha = 0.12f),
-                color.copy(alpha = 0.03f)
-            )
-        ),
-        onClick = {
-            if (resultado != null) {
-                verDetalle = true
-            }
-        }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(color.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.Psychology,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Análisis térmico inteligente",
-                    style = MaterialTheme.typography.titleMedium
-                )
-
-                Text(
-                    "Machine Learning · Mahalanobis",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextoSecundario
-                )
-            }
-
-            if (resultado != null) {
-                Icon(
-                    Icons.Filled.ChevronRight,
-                    contentDescription = "Ver análisis",
-                    tint = TextoSecundario
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        EstadoPunto(tituloEstado, color)
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            when {
-                resultado == null ->
-                    "Esperando resultados del modelo térmico."
-
-                !estado.analisisTermicoActualizado ->
-                    if (resultado.anomalia == true)
-                        "El último análisis detectó un patrón inusual."
-                    else
-                        "El último análisis no detectó anomalías."
-
-                resultado.anomalia == true ->
-                    "La relación entre ambas temperaturas " +
-                            "se aleja del comportamiento aprendido."
-
-                else ->
-                    "Las temperaturas presentan un patrón " +
-                            "similar al aprendido por el modelo."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextoSecundario
-        )
-
-        resultado?.let { analisis ->
-
-            Spacer(Modifier.height(14.dp))
-
-            Row(
-                horizontalArrangement =
-                    Arrangement.spacedBy(12.dp)
-            ) {
-                MetricaAnalisisTermico(
-                    titulo = "Distancia",
-                    valor = analisis.distancia?.let {
-                        "%.2f".format(Locale.US, it)
-                    } ?: "--",
-                    color = color,
-                    modifier = Modifier.weight(1f)
-                )
-
-                MetricaAnalisisTermico(
-                    titulo = "Umbral",
-                    valor = analisis.umbral?.let {
-                        "%.2f".format(Locale.US, it)
-                    } ?: "--",
-                    color = TextoPrincipal,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                "${analisis.muestras ?: 0} muestras del modelo",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextoSecundario
-            )
-        }
-    }
-
-    if (verDetalle && resultado != null) {
-        HojaAnalisisTermico(estado) {
-            verDetalle = false
-        }
-    }
-}
-
-@Composable
-private fun MetricaAnalisisTermico(
-    titulo: String,
-    valor: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(SuperficieAlta.copy(alpha = 0.6f))
-            .padding(12.dp)
-    ) {
-        Text(
-            titulo,
-            style = MaterialTheme.typography.bodySmall,
-            color = TextoSecundario
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        Text(
-            valor,
-            style = MaterialTheme.typography.titleLarge,
-            color = color,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HojaAnalisisTermico(
-    estado: EstadoSistema,
-    onCerrar: () -> Unit
-) {
-    val resultado = estado.anomaliaServidor ?: return
-
-    val color = when {
-        !estado.analisisTermicoActualizado -> Ambar
-        resultado.anomalia == true -> Ambar
-        else -> Menta
-    }
-
-    val fecha = resultado.fecha?.let {
-        runCatching {
-            fechaCompleta(
-                java.time.Instant.parse(it).toEpochMilli()
-            )
-        }.getOrDefault("Fecha no disponible")
-    } ?: "Fecha no disponible"
-
-    ModalBottomSheet(
-        onDismissRequest = onCerrar,
-        containerColor = Superficie
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                "Análisis térmico",
-                style = MaterialTheme.typography.titleLarge
-            )
-
-            Text(
-                "Detección de anomalías mediante Machine Learning",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextoSecundario
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            FilaEstado(
-                Icons.Filled.Psychology,
-                "Algoritmo",
-                resultado.algoritmo ?: "Mahalanobis",
-                Menta
-            )
-
-            FilaEstado(
-                Icons.Filled.Analytics,
-                "Resultado del análisis",
-                if (resultado.anomalia == true)
-                    "Anomalía detectada"
-                else
-                    "Sin anomalías detectadas",
-                color
-            )
-
-            FilaEstado(
-                Icons.Filled.Schedule,
-                "Vigencia",
-                if (estado.analisisTermicoActualizado)
-                    "Análisis actualizado"
-                else
-                    "Resultado histórico",
-                color
-            )
-
-            FilaEstado(
-                Icons.Filled.Thermostat,
-                "Temperatura de sala analizada",
-                resultado.ambiente?.let {
-                    "%.2f °C".format(Locale.US, it)
-                } ?: "Sin datos",
-                TextoPrincipal
-            )
-
-            FilaEstado(
-                Icons.Filled.Thermostat,
-                "Temperatura de tablero analizada",
-                resultado.tablero?.let {
-                    "%.2f °C".format(Locale.US, it)
-                } ?: "Sin datos",
-                TextoPrincipal
-            )
-
-            FilaEstado(
-                Icons.AutoMirrored.Filled.ShowChart,
-                "Distancia de Mahalanobis",
-                resultado.distancia?.let {
-                    "%.4f".format(Locale.US, it)
-                } ?: "Sin datos",
-                color
-            )
-
-            FilaEstado(
-                Icons.Filled.Tune,
-                "Umbral de detección",
-                resultado.umbral?.let {
-                    "%.2f".format(Locale.US, it)
-                } ?: "Sin datos",
-                TextoPrincipal
-            )
-
-            FilaEstado(
-                Icons.Filled.Storage,
-                "Muestras del modelo",
-                "${resultado.muestras ?: 0}",
-                TextoPrincipal
-            )
-
-            FilaEstado(
-                Icons.Filled.History,
-                "Fecha del análisis",
-                fecha,
-                TextoSecundario
-            )
-
-            TarjetaVidrio(
-                modifier = Modifier.fillMaxWidth(),
-                colorBorde = color.copy(alpha = 0.4f)
-            ) {
-                Text(
-                    "¿Qué significa este resultado?",
-                    style = MaterialTheme.typography.titleMedium
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    "El modelo analiza conjuntamente las " +
-                            "temperaturas de sala y tablero para " +
-                            "identificar patrones que se alejan " +
-                            "del comportamiento aprendido. Una " +
-                            "anomalía no confirma por sí sola " +
-                            "una falla eléctrica.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextoSecundario
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun IndicadorSincronizacion(estado: EstadoSistema) {
-
-    val mensaje = when {
-        estado.errorSync != null ->
-            "No se pudo actualizar la información"
-
-        estado.cargandoMediciones &&
-                !estado.medicionesDisponibles ->
-            "Consultando mediciones..."
-
-        !estado.servidorConectado ->
-            "Sin conexión con el servidor"
-
-        !estado.medicionesDisponibles ->
-            "Esperando mediciones del dispositivo"
-
-        estado.datosHistoricos ->
-            "Mostrando las últimas mediciones registradas"
-
-        else ->
-            "Mediciones sincronizadas"
-    }
-
-    val color = when {
-        estado.errorSync != null -> Ambar
-        estado.cargandoMediciones &&
-                !estado.medicionesDisponibles -> TextoSecundario
-        !estado.servidorConectado -> Ambar
-        estado.datosHistoricos -> Ambar
-        !estado.medicionesDisponibles -> TextoSecundario
-        else -> Menta
-    }
-
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (estado.cargandoMediciones &&
-                !estado.medicionesDisponibles
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = Menta
-                )
-            } else {
-                Icon(
-                    Icons.Filled.Info,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            Text(
-                mensaje,
-                style = MaterialTheme.typography.bodySmall,
-                color = color
-            )
-        }
-
-        estado.ultimaActualizacionServidor?.let { fecha ->
-
-            val fechaFormateada = runCatching {
-                formatoFecha(
-                    java.time.Instant.parse(fecha).toEpochMilli()
-                )
-            }.getOrDefault("Fecha no disponible")
-
-            Text(
-                "Última lectura: $fechaFormateada",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextoSecundario
-            )
-        }
-    }
 }
 
 @Composable
@@ -701,7 +212,7 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                     when {
                         emergencia -> "PELIGRO: Corte de emergencia"
                         sinConexion -> "Sin conexión con tu dispositivo"
-                        else -> "Monitoreo activo"
+                        else -> "Tu casa está protegida"
                     },
                     style = MaterialTheme.typography.headlineMedium
                 )
@@ -709,8 +220,8 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                 EstadoPunto(
                     when {
                         emergencia -> "Relé apagado por seguridad"
-                        sinConexion -> "Esperando nuevas mediciones"
-                        else -> "Recibiendo información del módulo"
+                        sinConexion -> "Revisa el Wi-Fi del módulo"
+                        else -> "Todo en orden"
                     },
                     if (emergencia) TextoPrincipal else color
                 )
@@ -799,59 +310,6 @@ fun BarraProgreso(progreso: Float, color: Color) {
 
 @Composable
 fun TarjetaPresupuesto(estado: EstadoSistema, onClick: () -> Unit) {
-    if (!estado.modoDemostracion) {
-        TarjetaVidrio(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onClick
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.AccountBalanceWallet,
-                    contentDescription = null,
-                    tint = Menta
-                )
-
-                Spacer(Modifier.width(8.dp))
-
-                Text(
-                    "Presupuesto del mes",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Icon(
-                    Icons.Filled.ChevronRight,
-                    contentDescription = null,
-                    tint = TextoSecundario
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                "S/ %.2f".format(Locale.US, estado.presupuesto),
-                style = MaterialTheme.typography.headlineMedium
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Text(
-                "Presupuesto configurado",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextoSecundario
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                "Historial mensual pendiente de sincronización",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextoSecundario
-            )
-        }
-
-        return
-    }
     val gastado = estado.gastoMes
     val limite = estado.presupuesto
     val razon = if (limite > 0f) gastado / limite else 0f
@@ -916,11 +374,6 @@ fun TarjetaDispositivos(estado: EstadoSistema, onControl: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("Dispositivos", style = MaterialTheme.typography.titleMedium)
                 when {
-                    !estado.modoDemostracion ->
-                        EstadoPunto(
-                            "Control remoto no disponible",
-                            TextoSecundario
-                        )
                     estado.emergencia -> EstadoPunto("Bloqueados por seguridad", Peligro)
                     !estado.dispositivoConectado ->
                         EstadoPunto("Sin conexión con el módulo", TextoSecundario)
@@ -943,14 +396,12 @@ fun TarjetaDispositivos(estado: EstadoSistema, onControl: () -> Unit) {
                     }
                 }
             }
-            if (
-                estado.modoDemostracion &&
-                encendidos.isNotEmpty() &&
-                !estado.emergencia &&
-                estado.dispositivoConectado
-            ) {
-                Icon(Icons.Filled.ChevronRight, null, tint = TextoSecundario)
+            if (encendidos.isNotEmpty() && !estado.emergencia && estado.dispositivoConectado) {
+                TextButton(onClick = { estado.apagarTodo() }) {
+                    Text("Apagar todo", color = Peligro)
+                }
             }
+            Icon(Icons.Filled.ChevronRight, null, tint = TextoSecundario)
         }
     }
 }
@@ -972,14 +423,8 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         if (ultima == null) {
-            Text(
-                if (estado.modoDemostracion)
-                    "Sin eventos de riesgo."
-                else
-                    "Sin alertas disponibles.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextoSecundario
-            )
+            Text("Sin eventos de riesgo.", style = MaterialTheme.typography.bodyMedium,
+                color = TextoSecundario)
         } else {
             val c = ultima.tono.color()
             TarjetaVidrio(
@@ -1013,177 +458,54 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HojaEstadoSistema(
-    estado: EstadoSistema,
-    onCerrar: () -> Unit
-) {
-    val haySala =
-        estado.modoDemostracion || estado.salaDisponible
-
-    val hayTablero =
-        estado.modoDemostracion || estado.tableroDisponible
-
-    val hayPotencia =
-        estado.modoDemostracion || estado.potenciaDisponible
-
-    val hayCorriente =
-        estado.modoDemostracion || estado.corrienteDisponible
-
-    val (textoSala, colorSala) = when {
-        !haySala -> "Sin datos" to TextoSecundario
-        estado.datosHistoricos -> "Última lectura" to Ambar
-        else -> estadoTemp(estado.tempSala, estado.tempAlerta)
-    }
-
-    val (textoTablero, colorTablero) = when {
-        !hayTablero -> "Sin datos" to TextoSecundario
-        estado.datosHistoricos -> "Última lectura" to Ambar
-        else -> estadoTemp(estado.tempTablero, estado.tempAlerta)
-    }
-
+fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
+    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
+    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
     val listos = estado.dispositivos.filter { it.configurado }
     val encendidos = listos.count { it.encendido }
 
-    ModalBottomSheet(
-        onDismissRequest = onCerrar,
-        containerColor = Superficie
-    ) {
+    ModalBottomSheet(onDismissRequest = onCerrar, containerColor = Superficie) {
         Column(
-            modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                "Estado del sistema",
-                style = MaterialTheme.typography.titleLarge
-            )
-
+            Text("Estado del sistema", style = MaterialTheme.typography.titleLarge)
             Text(
                 when {
-                    estado.modoDemostracion ->
-                        "Vista de demostración del sistema."
-
-                    estado.errorSync != null ->
-                        "No se pudo actualizar la información."
-
-                    estado.cargandoMediciones &&
-                            !estado.medicionesDisponibles ->
-                        "Consultando información del módulo."
-
-                    !estado.servidorConectado ->
-                        "Sin conexión con el servidor."
-
-                    estado.datosHistoricos ->
-                        "Mostrando las últimas mediciones registradas."
-
-                    !estado.dispositivoConectado ->
-                        "Esperando nuevas mediciones del módulo."
-
-                    estado.anomaliaTermicaActual ->
-                        "El análisis térmico reporta una anomalía."
-
-                    else ->
-                        "Monitoreo del dispositivo activo."
+                    estado.emergencia -> "Hubo un corte de emergencia. Rearma el sistema en Ajustes."
+                    !estado.dispositivoConectado -> "No llegan lecturas del módulo."
+                    else -> "Todo funciona con normalidad."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario
             )
-
             Spacer(Modifier.height(10.dp))
-
-            if (!estado.modoDemostracion) {
-                FilaEstado(
-                    Icons.Filled.Cloud,
-                    "Conexión con el servidor",
-                    when {
-                        estado.servidorConectado -> "Conectado"
-                        estado.cargandoMediciones -> "Consultando..."
-                        else -> "Sin conexión"
-                    },
-                    if (estado.servidorConectado)
-                        Menta else Ambar
-                )
-            }
-
             FilaEstado(
-                Icons.Filled.Wifi,
-                "Conexión con el módulo",
-                when {
-                    estado.modoDemostracion -> "Demostración"
-                    estado.dispositivoConectado -> "Conectado"
-                    else -> "Sin conexión"
-                },
-                if (estado.dispositivoConectado)
-                    Menta else Ambar
+                Icons.Filled.Wifi, "Conexión con el módulo",
+                if (estado.dispositivoConectado) "Conectado" else "Sin conexión",
+                if (estado.dispositivoConectado) Menta else Ambar
             )
-
             FilaEstado(
-                Icons.Filled.Thermostat,
-                "Sensor de la sala",
-                if (haySala)
-                    "%.1f °C · %s".format(
-                        Locale.US,
-                        estado.tempSala,
-                        textoSala
-                    )
-                else "Sin datos",
-                colorSala
+                Icons.Filled.Thermostat, "Sensor de la sala",
+                "%.1f °C · %s".format(Locale.US, estado.tempSala, textoSala), colorSala
             )
-
             FilaEstado(
-                Icons.Filled.Thermostat,
-                "Sensor del tablero",
-                if (hayTablero)
-                    "%.1f °C · %s".format(
-                        Locale.US,
-                        estado.tempTablero,
-                        textoTablero
-                    )
-                else "Sin datos",
-                colorTablero
+                Icons.Filled.Thermostat, "Sensor del tablero",
+                "%.1f °C · %s".format(Locale.US, estado.tempTablero, textoTablero), colorTablero
             )
-
             FilaEstado(
-                Icons.Filled.Bolt,
-                "Potencia estimada",
-                if (hayPotencia)
-                    "%.0f W".format(Locale.US, estado.potencia)
-                else "Sin datos",
-                when {
-                    !hayPotencia -> TextoSecundario
-                    estado.datosHistoricos -> Ambar
-                    else -> Menta
-                }
+                Icons.Filled.Bolt, "Medidor de consumo",
+                "%.0f W · %.2f A".format(Locale.US, estado.potencia, estado.corriente),
+                if (estado.emergencia) Peligro else Menta
             )
-
             FilaEstado(
-                Icons.Filled.Bolt,
-                "Corriente estimada",
-                if (hayCorriente)
-                    "%.2f A".format(Locale.US, estado.corriente)
-                else "Sin datos",
-                when {
-                    !hayCorriente -> TextoSecundario
-                    estado.datosHistoricos -> Ambar
-                    else -> Menta
-                }
-            )
-
-            FilaEstado(
-                Icons.Filled.Power,
-                "Dispositivos",
-                if (estado.modoDemostracion)
-                    "$encendidos de ${listos.size} encendidos"
-                else
-                    "Control remoto no disponible",
-                TextoSecundario
+                Icons.Filled.Power, "Dispositivos",
+                "$encendidos de ${listos.size} encendidos",
+                if (estado.emergencia) Peligro else Menta
             )
         }
     }
 }
-
-
 
 @Composable
 fun FilaEstado(icono: ImageVector, titulo: String, valor: String, color: Color) {
