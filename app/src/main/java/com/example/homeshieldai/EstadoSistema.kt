@@ -39,6 +39,8 @@ import com.example.homeshieldai.data.remote.model.ConsumoDiarioDto
 import com.example.homeshieldai.data.remote.model.ConsumoHoraDto
 import java.time.LocalDate
 import java.time.ZoneId
+import com.example.homeshieldai.data.remote.model.AlertaDto
+import java.time.Instant
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -171,15 +173,8 @@ class EstadoSistema : ViewModel() {
     /** (título, mensaje, tono). Lo conecta la app para mostrar la notificación del celular. */
     var alAlerta: ((String, String, Tono) -> Unit)? = null
 
-    val alertas = mutableStateListOf<Alerta>().apply {
-        val ahoraMs = System.currentTimeMillis()
-        val t1 = ahoraMs - 2 * 3_600_000L
-        val t2 = ahoraMs - 16 * 3_600_000L
-        add(Alerta("Sistema normal", "Las mediciones están dentro de los rangos que configuraste.",
-            formatoFecha(t1), Categoria.GENERAL, Tono.NORMAL, Icons.Filled.CheckCircle, ts = t1))
-        add(Alerta("Conexión restablecida", "El dispositivo volvió a conectarse correctamente.",
-            formatoFecha(t2), Categoria.GENERAL, Tono.INFO, Icons.Filled.Info, ts = t2))
-    }
+    val alertas = mutableStateListOf<Alerta>()
+    private val alertasServidorRecibidas = mutableSetOf<String>()
 
     private fun agregarAlerta(
         titulo: String,
@@ -315,6 +310,92 @@ class EstadoSistema : ViewModel() {
         )
     }
 
+    private fun recibirAlertas(eventos: List<AlertaDto>?) {
+        if (eventos == null) return
+
+        eventos.forEach { evento ->
+
+            val fecha = evento.fecha ?: return@forEach
+
+            val ts = runCatching {
+                Instant.parse(fecha).toEpochMilli()
+            }.getOrNull() ?: return@forEach
+
+            val nivel = evento.nivel
+                ?.trim()
+                ?.uppercase(Locale.ROOT)
+                ?: return@forEach
+
+            val sensor = evento.sensor ?: "Sensor no identificado"
+
+            val temperatura = evento.temperatura
+                ?.takeIf { it.isFinite() }
+
+            val tono = when (nivel) {
+                "ADVERTENCIA" -> Tono.PRECAUCION
+                "CRITICO" -> Tono.PELIGRO
+                "ERROR SENSOR" -> Tono.PELIGRO
+                else -> return@forEach
+            }
+
+            val clave = "$fecha|$nivel|$sensor"
+
+            if (!alertasServidorRecibidas.add(clave)) {
+                return@forEach
+            }
+
+            val titulo = evento.titulo ?: when (nivel) {
+                "ADVERTENCIA" -> "Temperatura elevada"
+                "CRITICO" -> "Temperatura crítica"
+                else -> "Error de sensor"
+            }
+
+            val mensaje = when {
+                nivel == "ERROR SENSOR" ->
+                    "El módulo informó un error de medición: $sensor."
+
+                temperatura != null ->
+                    "%s registró %.1f °C durante el evento."
+                        .format(Locale.US, sensor, temperatura)
+
+                else ->
+                    "El módulo registró una alerta de temperatura."
+            }
+
+            val consejo = when (nivel) {
+                "ADVERTENCIA" ->
+                    "Supervisa la evolución de la temperatura."
+
+                "CRITICO" ->
+                    "Solicita una revisión del sistema por personal calificado."
+
+                else ->
+                    "Solicita una revisión del sensor y su funcionamiento."
+            }
+
+            alertas.add(
+                Alerta(
+                    titulo = titulo,
+                    mensaje = mensaje,
+                    tiempo = formatoFecha(ts),
+                    categoria = Categoria.TEMPERATURA,
+                    tono = tono,
+                    icono = if (nivel == "ERROR SENSOR")
+                        Icons.Filled.Info
+                    else
+                        Icons.Filled.Thermostat,
+                    ts = ts,
+                    accion = if (
+                        sensor.equals("Tablero eléctrico", ignoreCase = true)
+                    ) AccionAlerta.VER_TABLERO else null,
+                    consejo = consejo
+                )
+            )
+        }
+
+        alertas.sortByDescending { it.ts }
+    }
+
     fun recibirMediciones(respuesta: HomeShieldResponse) {
         if (!respuesta.success) return
 
@@ -324,6 +405,7 @@ class EstadoSistema : ViewModel() {
         if (!respuesta.disponible) return
 
         val datos = respuesta.datos ?: return
+        recibirAlertas(datos.alertas)
 
         moduloOnline = datos.conexion.equals(
             "ONLINE",
