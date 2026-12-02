@@ -59,18 +59,42 @@ data class Alerta(
 val filtros = listOf("Todas", "Temperatura", "Eléctrica")
 
 fun fechaCompleta(ts: Long): String =
-    SimpleDateFormat("EEEE d 'de' MMMM, HH:mm", Locale("es", "PE"))
+    SimpleDateFormat(
+        "EEEE d 'de' MMMM, HH:mm",
+        Locale.forLanguageTag("es-PE")
+    )
         .format(Date(ts))
         .replaceFirstChar { it.uppercase() }
 
 @Composable
-fun PantallaAlertas(estado: EstadoSistema, onAccion: (AccionAlerta) -> Unit) {
+fun PantallaAlertas(
+    estado: EstadoSistema,
+    onAccion: (AccionAlerta) -> Unit
+) {
     var filtro by remember { mutableIntStateOf(0) }
-    var confirmarBorrado by remember { mutableStateOf(false) }
-    var abierta by remember { mutableStateOf<Alerta?>(null) }
+
+    var confirmarBorrado by remember(
+        estado.modoDemostracion
+    ) {
+        mutableStateOf(false)
+    }
+
+    var abierta by remember(
+        estado.modoDemostracion,
+        estado.uidActual
+    ) {
+        mutableStateOf<Alerta?>(null)
+    }
+
     val lista = when (filtro) {
-        1 -> estado.alertas.filter { it.categoria == Categoria.TEMPERATURA }
-        2 -> estado.alertas.filter { it.categoria == Categoria.ELECTRICA }
+        1 -> estado.alertas.filter {
+            it.categoria == Categoria.TEMPERATURA
+        }
+
+        2 -> estado.alertas.filter {
+            it.categoria == Categoria.ELECTRICA
+        }
+
         else -> estado.alertas.toList()
     }
 
@@ -81,23 +105,73 @@ fun PantallaAlertas(estado: EstadoSistema, onAccion: (AccionAlerta) -> Unit) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        CabeceraPantalla("Alertas", "${estado.alertas.size} eventos registrados", estado) {
-            IconButton(
-                onClick = { confirmarBorrado = true },
-                enabled = estado.alertas.isNotEmpty()
-            ) {
-                Icon(Icons.Filled.DeleteSweep, "Borrar todas", tint = TextoSecundario)
+        CabeceraPantalla(
+            "Alertas",
+            "${estado.alertas.size} eventos registrados",
+            estado
+        ) {
+            if (estado.modoDemostracion) {
+                IconButton(
+                    onClick = {
+                        confirmarBorrado = true
+                    },
+                    enabled = estado.alertas.isNotEmpty()
+                ) {
+                    Icon(
+                        Icons.Filled.DeleteSweep,
+                        "Borrar todas",
+                        tint = TextoSecundario
+                    )
+                }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!estado.modoDemostracion) {
+            IndicadorSincronizacion(estado)
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             filtros.forEachIndexed { i, nombre ->
-                ChipFiltro(nombre, i == filtro, Modifier.weight(1f)) { filtro = i }
+                ChipFiltro(
+                    nombre,
+                    i == filtro,
+                    Modifier.weight(1f)
+                ) {
+                    filtro = i
+                }
             }
         }
 
         if (lista.isEmpty()) {
-            EstadoVacio()
+            when {
+                estado.modoDemostracion -> EstadoVacio()
+
+                estado.alertas.isNotEmpty() ->
+                    EstadoVacioServidor(
+                        "Sin coincidencias",
+                        "No hay alertas para el filtro seleccionado."
+                    )
+
+                estado.cargandoMediciones ->
+                    EstadoVacioServidor(
+                        "Consultando alertas",
+                        "Esperando información del servidor."
+                    )
+
+                !estado.servidorConectado ->
+                    EstadoVacioServidor(
+                        "Alertas no disponibles",
+                        "No se pudo consultar el historial."
+                    )
+
+                else ->
+                    EstadoVacioServidor(
+                        "Sin alertas disponibles",
+                        "No hay eventos para mostrar en este momento."
+                    )
+            }
         } else {
             Text(
                 "Toca una alerta para ver el detalle.",
@@ -105,9 +179,12 @@ fun PantallaAlertas(estado: EstadoSistema, onAccion: (AccionAlerta) -> Unit) {
                 color = TextoSecundario,
                 modifier = Modifier.padding(start = 4.dp)
             )
+
             lista.forEach { alerta ->
                 key(alerta.id) {
-                    TarjetaAlerta(alerta) { abierta = alerta }
+                    TarjetaAlerta(alerta) {
+                        abierta = alerta
+                    }
                 }
             }
         }
@@ -122,32 +199,56 @@ fun PantallaAlertas(estado: EstadoSistema, onAccion: (AccionAlerta) -> Unit) {
                 onAccion(accion)
             },
             onBorrar = {
-                estado.alertas.remove(alerta)
+                if (estado.modoDemostracion) {
+                    estado.alertas.remove(alerta)
+                }
+
                 abierta = null
-            }
+            },
+            permitirBorrado = estado.modoDemostracion
         )
     }
 
-    if (confirmarBorrado) {
+    if (confirmarBorrado && estado.modoDemostracion) {
         AlertDialog(
-            onDismissRequest = { confirmarBorrado = false },
+            onDismissRequest = {
+                confirmarBorrado = false
+            },
             containerColor = Superficie,
-            title = { Text("¿Borrar todas las alertas?") },
-            text = { Text("Se eliminará todo el historial de seguridad. Esta acción no se puede deshacer.") },
+            title = {
+                Text("¿Borrar todas las alertas?")
+            },
+            text = {
+                Text(
+                    "Se eliminará el historial de demostración."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    estado.alertas.clear()
-                    confirmarBorrado = false
-                }) { Text("Borrar todo", color = Peligro) }
+                TextButton(
+                    onClick = {
+                        estado.alertas.clear()
+                        confirmarBorrado = false
+                    }
+                ) {
+                    Text("Borrar todo", color = Peligro)
+                }
             },
             dismissButton = {
-                TextButton(onClick = { confirmarBorrado = false }) {
-                    Text("Cancelar", color = TextoSecundario)
+                TextButton(
+                    onClick = {
+                        confirmarBorrado = false
+                    }
+                ) {
+                    Text(
+                        "Cancelar",
+                        color = TextoSecundario
+                    )
                 }
             }
         )
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,7 +256,8 @@ fun HojaDetalleAlerta(
     alerta: Alerta,
     onCerrar: () -> Unit,
     onAccion: (AccionAlerta) -> Unit,
-    onBorrar: () -> Unit
+    onBorrar: () -> Unit,
+    permitirBorrado: Boolean = true
 ) {
     val color = alerta.tono.color()
     ModalBottomSheet(onDismissRequest = onCerrar, containerColor = Superficie) {
@@ -207,10 +309,53 @@ fun HojaDetalleAlerta(
                 ) { Text(accion.etiqueta, style = MaterialTheme.typography.titleMedium) }
             }
 
-            TextButton(onClick = onBorrar, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Borrar esta alerta", color = Peligro)
+            if (permitirBorrado) {
+                TextButton(
+                    onClick = onBorrar,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Borrar esta alerta", color = Peligro)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun EstadoVacioServidor(
+    titulo: String,
+    mensaje: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            Icons.Filled.NotificationsNone,
+            contentDescription = null,
+            tint = TextoSecundario,
+            modifier = Modifier.size(64.dp)
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            titulo,
+            style = MaterialTheme.typography.titleLarge
+        )
+
+        Text(
+            mensaje,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextoSecundario,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(
+                horizontal = 24.dp,
+                vertical = 6.dp
+            )
+        )
     }
 }
 

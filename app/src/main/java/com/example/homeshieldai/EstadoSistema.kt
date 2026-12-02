@@ -40,6 +40,7 @@ import com.example.homeshieldai.data.remote.model.AnomaliaDto
 import com.example.homeshieldai.data.remote.model.PrediccionDto
 import com.example.homeshieldai.viewmodel.HomeShieldUiState
 import java.time.Instant
+import com.example.homeshieldai.data.remote.model.AlertaDto
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -413,6 +414,140 @@ class EstadoSistema : ViewModel() {
                     lecturaActualizada
     }
 
+    private fun sincronizarAlertasServidor(
+        eventos: List<AlertaDto>?
+    ) {
+        if (eventos == null) return
+
+        val nuevasAlertas = eventos
+            .distinctBy {
+                listOf(
+                    it.fecha,
+                    it.nivel,
+                    it.titulo,
+                    it.sensor,
+                    it.temperatura
+                )
+            }
+            .mapIndexedNotNull { indice, evento ->
+
+                val fecha = convertirFecha(evento.fecha)
+                    ?: return@mapIndexedNotNull null
+
+                val titulo = evento.titulo
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Evento del sistema"
+
+                val sensor = evento.sensor.orEmpty()
+
+                val esTemperatura =
+                    evento.temperatura != null ||
+                            titulo.contains("temperatura", true) ||
+                            sensor.equals("Ambiente", true) ||
+                            sensor.equals("Tablero", true)
+
+                val esElectrica =
+                    titulo.contains("corriente", true) ||
+                            titulo.contains("voltaje", true) ||
+                            titulo.contains("sobrecarga", true) ||
+                            titulo.contains("consumo", true)
+
+                val categoria = when {
+                    esTemperatura -> Categoria.TEMPERATURA
+                    esElectrica -> Categoria.ELECTRICA
+                    else -> Categoria.GENERAL
+                }
+
+                val tono = when (
+                    evento.nivel?.trim()?.uppercase()
+                ) {
+                    "CRITICO", "CRÍTICO", "PELIGRO",
+                    "EMERGENCIA", "ERROR" -> Tono.PELIGRO
+
+                    "ADVERTENCIA", "PRECAUCION",
+                    "PRECAUCIÓN", "WARNING" -> Tono.PRECAUCION
+
+                    "NORMAL", "OK" -> Tono.NORMAL
+
+                    else -> Tono.INFO
+                }
+
+                val temperatura = evento.temperatura
+                    ?.takeIf { it.isFinite() }
+
+                val mensaje = buildString {
+                    if (sensor.isNotBlank()) {
+                        append("Sensor: $sensor. ")
+                    }
+
+                    temperatura?.let {
+                        append(
+                            "Temperatura registrada: %.2f °C."
+                                .format(Locale.US, it)
+                        )
+                    }
+
+                    if (isBlank()) {
+                        append("Evento registrado por Home Shield.")
+                    }
+                }.trim()
+
+                val icono = when (categoria) {
+                    Categoria.TEMPERATURA -> Icons.Filled.Thermostat
+                    Categoria.ELECTRICA -> Icons.Filled.Bolt
+                    Categoria.GENERAL -> Icons.Filled.Info
+                }
+
+                val accion = when (categoria) {
+                    Categoria.TEMPERATURA ->
+                        if (sensor.equals("Tablero", true))
+                            AccionAlerta.VER_TABLERO
+                        else null
+
+                    Categoria.ELECTRICA ->
+                        AccionAlerta.VER_CONSUMO
+
+                    Categoria.GENERAL -> null
+                }
+
+                val consejo = when {
+                    tono == Tono.PELIGRO ->
+                        "Solicita una revisión profesional si " +
+                                "existe una condición de riesgo."
+
+                    categoria == Categoria.TEMPERATURA &&
+                            tono == Tono.PRECAUCION ->
+                        "Revisa la evolución de la temperatura " +
+                                "y presta atención a nuevas alertas."
+
+                    categoria == Categoria.ELECTRICA ->
+                        "Consulta las estimaciones de consumo " +
+                                "y su evolución."
+
+                    else -> null
+                }
+
+                Alerta(
+                    titulo = titulo,
+                    mensaje = mensaje,
+                    tiempo = formatoFecha(fecha),
+                    categoria = categoria,
+                    tono = tono,
+                    icono = icono,
+                    id = -(indice.toLong() + 1L),
+                    ts = fecha,
+                    accion = accion,
+                    consejo = consejo
+                )
+            }
+            .sortedByDescending { it.ts }
+
+        if (alertas.toList() != nuevasAlertas) {
+            alertas.clear()
+            alertas.addAll(nuevasAlertas)
+        }
+    }
+
     fun aplicarMedicionesServidor(respuesta: HomeShieldResponse) {
 
         if (!respuesta.success || !respuesta.disponible) return
@@ -487,6 +622,8 @@ class EstadoSistema : ViewModel() {
         // Resultados de Machine Learning
         anomaliaServidor = respuesta.anomalias
         prediccionServidor = respuesta.predicciones
+
+        sincronizarAlertasServidor(datos.alertas)
 
         // Evitar registros duplicados en el historial
         val fechaLectura = ultimaActualizacionServidor
