@@ -51,8 +51,18 @@ fun PantallaInicio(
     onConsumo: () -> Unit
 ) {
     var verEstado by remember { mutableStateOf(false) }
-    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
-    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
+    val conectado = estado.dispositivoConectado
+    val (textoSala, colorSala) = if (conectado) {
+        estadoTemp(estado.tempSala, estado.tempAlerta)
+    } else {
+        "Sin conexión" to TextoSecundario
+    }
+
+    val (textoTablero, colorTablero) = if (conectado) {
+        estadoTemp(estado.tempTablero, estado.tempAlerta)
+    } else {
+        "Sin conexión" to TextoSecundario
+    }
     val hayAvisos = estado.emergencia ||
             estado.alertas.take(3).any { it.tono == Tono.PELIGRO || it.tono == Tono.PRECAUCION }
     val primerNombre = estado.nombre.substringBefore(" ")
@@ -79,26 +89,46 @@ fun PantallaInicio(
         Box(Modifier.fillMaxWidth().aparecer(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TarjetaSensor(
-                    "Sala", "%.1f °C".format(Locale.US, estado.tempSala),
-                    textoSala, colorSala, Modifier.weight(1f)
+                    "Sala",
+                    if (conectado)
+                        "%.1f °C".format(Locale.US, estado.tempSala)
+                    else "— °C",
+                    textoSala,
+                    colorSala,
+                    Modifier.weight(1f)
                 ) { onSensor("sala") }
+
                 TarjetaSensor(
-                    "Tablero", "%.1f °C".format(Locale.US, estado.tempTablero),
-                    textoTablero, colorTablero, Modifier.weight(1f)
+                    "Tablero",
+                    if (conectado)
+                        "%.1f °C".format(Locale.US, estado.tempTablero)
+                    else "— °C",
+                    textoTablero,
+                    colorTablero,
+                    Modifier.weight(1f)
                 ) { onSensor("tablero") }
             }
         }
         Box(Modifier.fillMaxWidth().aparecer(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TarjetaDato(
-                    Icons.Filled.Bolt, "Consumo en vivo", "",
+                    Icons.Filled.Bolt,
+                    "Potencia est.",
+                    "— W",
                     Modifier.weight(1f),
-                    numero = estado.potencia, formato = { "%.0f W".format(Locale.US, it) }
+                    numero = estado.potencia.takeIf { conectado },
+                    formato = { "%.0f W".format(Locale.US, it) }
                 ) { onSensor("consumo") }
+
                 TarjetaDato(
-                    Icons.Filled.Payments, "Gasto de hoy", "",
+                    Icons.Filled.Payments,
+                    "Gasto de hoy",
+                    "—",
                     Modifier.weight(1f),
-                    numero = estado.gastoHoy, formato = { "S/ %.2f".format(Locale.US, it) }
+                    numero = estado.gastoHoy.takeIf {
+                        estado.estadisticasDisponibles
+                    },
+                    formato = { "S/ %.2f".format(Locale.US, it) }
                 )
             }
         }
@@ -210,17 +240,17 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
-                        emergencia -> "PELIGRO: Corte de emergencia"
+                        emergencia -> "Alerta de seguridad"
                         sinConexion -> "Sin conexión con tu dispositivo"
-                        else -> "Tu casa está protegida"
+                        else -> "Tu casa está monitoreada"
                     },
                     style = MaterialTheme.typography.headlineMedium
                 )
                 Spacer(Modifier.height(6.dp))
                 EstadoPunto(
                     when {
-                        emergencia -> "Relé apagado por seguridad"
-                        sinConexion -> "Revisa el Wi-Fi del módulo"
+                        emergencia -> "Revisa el estado del sistema"
+                        sinConexion -> "Revisa la conexión"
                         else -> "Todo en orden"
                     },
                     if (emergencia) TextoPrincipal else color
@@ -242,7 +272,10 @@ fun TarjetaSensor(
 ) {
     TarjetaVidrio(
         modifier = modifier,
-        colorBorde = if (estadoColor == Menta) Borde else estadoColor.copy(alpha = 0.6f),
+        colorBorde = if (estadoColor == Menta || estadoColor == TextoSecundario)
+            Borde
+        else
+            estadoColor.copy(alpha = 0.6f),
         onClick = onClick
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -310,9 +343,15 @@ fun BarraProgreso(progreso: Float, color: Color) {
 
 @Composable
 fun TarjetaPresupuesto(estado: EstadoSistema, onClick: () -> Unit) {
+    val disponible = estado.estadisticasDisponibles
     val gastado = estado.gastoMes
     val limite = estado.presupuesto
-    val razon = if (limite > 0f) gastado / limite else 0f
+
+    val razon = if (disponible && limite > 0f) {
+        gastado / limite
+    } else {
+        0f
+    }
     val color = when {
         razon >= 1f -> Peligro
         razon >= 0.8f -> Ambar
@@ -331,8 +370,11 @@ fun TarjetaPresupuesto(estado: EstadoSistema, onClick: () -> Unit) {
             Text("Presupuesto del mes", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f))
             Text(
-                "%.0f %%".format(Locale.US, razon * 100),
-                style = MaterialTheme.typography.titleMedium, color = color
+                if (disponible && limite > 0f)
+                    "%.0f %%".format(Locale.US, razon * 100)
+                else "—",
+                style = MaterialTheme.typography.titleMedium,
+                color = color
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -340,14 +382,23 @@ fun TarjetaPresupuesto(estado: EstadoSistema, onClick: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Row {
             Text(
-                "S/ %.2f de S/ %.0f".format(Locale.US, gastado, limite),
+                if (disponible)
+                    "S/ %.2f de S/ %.2f".format(Locale.US, gastado, limite)
+                else
+                    "— de S/ %.2f".format(Locale.US, limite),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                if (restante >= 0) "Te quedan S/ %.2f".format(Locale.US, restante)
-                else "Te pasaste S/ %.2f".format(Locale.US, -restante),
+                when {
+                    !disponible -> "Sin registros"
+                    limite <= 0f -> "Sin presupuesto"
+                    restante >= 0f ->
+                        "Te quedan S/ %.2f".format(Locale.US, restante)
+                    else ->
+                        "Te pasaste S/ %.2f".format(Locale.US, -restante)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = color
             )
@@ -459,8 +510,19 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
-    val (textoSala, colorSala) = estadoTemp(estado.tempSala, estado.tempAlerta)
-    val (textoTablero, colorTablero) = estadoTemp(estado.tempTablero, estado.tempAlerta)
+    val conectado = estado.dispositivoConectado
+
+    val (textoSala, colorSala) = if (conectado) {
+        estadoTemp(estado.tempSala, estado.tempAlerta)
+    } else {
+        "Sin conexión" to TextoSecundario
+    }
+
+    val (textoTablero, colorTablero) = if (conectado) {
+        estadoTemp(estado.tempTablero, estado.tempAlerta)
+    } else {
+        "Sin conexión" to TextoSecundario
+    }
     val listos = estado.dispositivos.filter { it.configurado }
     val encendidos = listos.count { it.encendido }
 
@@ -472,9 +534,9 @@ fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
             Text("Estado del sistema", style = MaterialTheme.typography.titleLarge)
             Text(
                 when {
-                    estado.emergencia -> "Hubo un corte de emergencia. Rearma el sistema en Ajustes."
-                    !estado.dispositivoConectado -> "No llegan lecturas del módulo."
-                    else -> "Todo funciona con normalidad."
+                    estado.emergencia -> "Se ha generado una alerta de seguridad."
+                    !conectado -> "No llegan lecturas del módulo."
+                    else -> "El módulo está enviando información."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario
@@ -486,17 +548,36 @@ fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
                 if (estado.dispositivoConectado) Menta else Ambar
             )
             FilaEstado(
-                Icons.Filled.Thermostat, "Sensor de la sala",
-                "%.1f °C · %s".format(Locale.US, estado.tempSala, textoSala), colorSala
+                Icons.Filled.Thermostat,
+                "Sensor de la sala",
+                if (conectado)
+                    "%.1f °C · %s".format(Locale.US, estado.tempSala, textoSala)
+                else "Sin conexión",
+                colorSala
             )
+
             FilaEstado(
-                Icons.Filled.Thermostat, "Sensor del tablero",
-                "%.1f °C · %s".format(Locale.US, estado.tempTablero, textoTablero), colorTablero
+                Icons.Filled.Thermostat,
+                "Sensor del tablero",
+                if (conectado)
+                    "%.1f °C · %s".format(Locale.US, estado.tempTablero, textoTablero)
+                else "Sin conexión",
+                colorTablero
             )
+
             FilaEstado(
-                Icons.Filled.Bolt, "Medidor de consumo",
-                "%.0f W · %.2f A".format(Locale.US, estado.potencia, estado.corriente),
-                if (estado.emergencia) Peligro else Menta
+                Icons.Filled.Bolt,
+                "Consumo estimado",
+                if (conectado)
+                    "%.0f W · %.2f A".format(
+                        Locale.US, estado.potencia, estado.corriente
+                    )
+                else "Sin conexión",
+                when {
+                    !conectado -> TextoSecundario
+                    estado.emergencia -> Peligro
+                    else -> Menta
+                }
             )
             FilaEstado(
                 Icons.Filled.Power, "Dispositivos",
