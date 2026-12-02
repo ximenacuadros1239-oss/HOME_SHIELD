@@ -34,6 +34,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import androidx.lifecycle.ViewModel
+import com.example.homeshieldai.data.remote.model.HomeShieldResponse
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -78,9 +79,12 @@ class EstadoSistema : ViewModel() {
     var energiaHoy by mutableFloatStateOf(3.8f)
     var emergencia by mutableStateOf(false)
     var rearmePendiente by mutableStateOf(false)
-    var dispositivoConectado by mutableStateOf(true)
+    var dispositivoConectado by mutableStateOf(false)
     var ahora by mutableLongStateOf(System.currentTimeMillis())
     var errorSync by mutableStateOf<String?>(null)
+    private var ultimaLecturaServidor: String? = null
+    private var fechaLecturaServidor: Long? = null
+    private var moduloOnline = false
     private var alertaTempActiva = false
     private var avisoPres80 = false
     private var avisoPres100 = false
@@ -190,26 +194,88 @@ class EstadoSistema : ViewModel() {
         agregar(histPotencia, potencia)
     }
 
+    fun recibirMediciones(respuesta: HomeShieldResponse) {
+        if (!respuesta.success || !respuesta.disponible) return
+
+        val datos = respuesta.datos ?: return
+
+        moduloOnline = datos.conexion.equals(
+            "ONLINE",
+            ignoreCase = true
+        )
+
+        val fecha = datos.ultimaActualizacion ?: return
+
+        val fechaMs = runCatching {
+            java.time.Instant.parse(fecha).toEpochMilli()
+        }.getOrNull() ?: return
+
+        if (fechaLecturaServidor?.let { fechaMs < it } == true) return
+
+        fechaLecturaServidor = fechaMs
+
+        if (fecha == ultimaLecturaServidor) return
+
+        fun convertir(valor: Double?): Float? =
+            valor?.toFloat()?.takeIf { it.isFinite() }
+
+        val sala = convertir(datos.ambiente) ?: return
+        val tablero = convertir(datos.tablero) ?: return
+        val nuevoVoltaje = convertir(datos.voltaje) ?: return
+        val nuevaCorriente = convertir(datos.corriente) ?: return
+        val nuevaPotencia = convertir(datos.potencia) ?: return
+
+        if (listOf(nuevoVoltaje, nuevaCorriente, nuevaPotencia)
+                .any { it < 0f }) return
+
+        if (ultimaLecturaServidor == null) {
+            histSala.clear()
+            histTablero.clear()
+            histPotencia.clear()
+        }
+
+        tempSala = sala
+        tempTablero = tablero
+        voltaje = nuevoVoltaje
+        corriente = nuevaCorriente
+        potencia = nuevaPotencia
+
+        android.util.Log.d(
+            "HomeShieldSync",
+            "Sala=$tempSala °C | Tablero=$tempTablero °C | " +
+                    "Voltaje=$voltaje V | Corriente=$corriente A | " +
+                    "Potencia=$potencia W | Fecha=$fecha | Online=$moduloOnline"
+        )
+
+        ultimaLecturaServidor = fecha
+
+        registrarHistorial()
+
+        if (moduloOnline &&
+            System.currentTimeMillis() - fechaMs in 0L..30_000L
+        ) {
+            revisarTemperatura()
+        }
+    }
+
+    fun actualizarEstadoConexion() {
+        val fecha = fechaLecturaServidor
+
+        val lecturaVigente = fecha != null &&
+                System.currentTimeMillis() - fecha in 0L..30_000L
+
+        dispositivoConectado = moduloOnline &&
+                lecturaVigente &&
+                errorSync == null
+    }
+
     // ---------- Motor de demostración ----------
     fun tick() {
         ahora = System.currentTimeMillis()
-        if (!dispositivoConectado) return
 
-        tempSala = (tempSala + Random.nextFloat() * 0.3f - 0.15f).coerceIn(22f, 27f)
-        tempTablero = (tempTablero + Random.nextFloat() * 0.5f - 0.25f).coerceIn(29f, 33.5f)
-        voltaje = 219f + Random.nextFloat() * 4f
+        actualizarEstadoConexion()
 
         revisarAutomatismos()
-
-        val carga = if (emergencia) 0 else
-            6 + dispositivos.filter { it.encendido }.sumOf { it.potenciaW }
-        potencia = if (emergencia) 0f else carga * (0.97f + Random.nextFloat() * 0.06f)
-        corriente = potencia / voltaje
-        energiaHoy += potencia / 1000f * (2f / 3600f)
-        registrarHistorial()
-
-        revisarTemperatura()
-        revisarPresupuesto()
     }
 
     private fun revisarTemperatura() {

@@ -56,6 +56,9 @@ import com.example.homeshieldai.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import com.example.homeshieldai.viewmodel.HomeShieldViewModel
 
 data class Destino(val ruta: String, val titulo: String, val icono: ImageVector)
 
@@ -85,6 +88,34 @@ fun HomeShieldApp(destino: String? = null, onDestinoAtendido: () -> Unit = {}) {
             }
         }
     )
+    val monitoreo: HomeShieldViewModel = viewModel()
+
+    val estadoMonitoreo by monitoreo.uiState.collectAsState()
+
+    val sesionActiva = estado.sesionIniciada
+    val uid = estado.uidActual
+
+    DisposableEffect(sesionActiva, uid, monitoreo) {
+        if (sesionActiva && uid.isNotBlank()) {
+            monitoreo.iniciarMonitoreo()
+        } else {
+            monitoreo.limpiarEstado()
+        }
+
+        onDispose {
+            monitoreo.limpiarEstado()
+        }
+    }
+
+    LaunchedEffect(estadoMonitoreo, sesionActiva, uid) {
+        if (sesionActiva && uid.isNotBlank()) {
+            estadoMonitoreo.respuesta?.let {
+                estado.recibirMediciones(it)
+            }
+
+            estado.errorSync = estadoMonitoreo.error
+        }
+    }
     HomeShieldAITheme(estado.modoTema) {
         if (!estado.sesionIniciada) {
             PantallaLogin(estado)
