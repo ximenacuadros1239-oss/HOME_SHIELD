@@ -84,7 +84,14 @@ fun PantallaInicio(
             )
         }
         Box(Modifier.fillMaxWidth().aparecer(1)) {
-            TarjetaProtegida(estado.emergencia, estado.dispositivoConectado) { verEstado = true }
+            TarjetaProtegida(
+                emergencia = estado.emergencia,
+                conectado = estado.dispositivoConectado,
+                anomaliaTermica = estado.analisisTermicoDisponible &&
+                        estado.resultadoAnomalia?.anomalia == true
+            ) {
+                verEstado = true
+            }
         }
         Box(Modifier.fillMaxWidth().aparecer(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -187,11 +194,17 @@ fun Encabezado(
 }
 
 @Composable
-fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Unit) {
+fun TarjetaProtegida(
+    emergencia: Boolean,
+    conectado: Boolean,
+    anomaliaTermica: Boolean = false,
+    onClick: () -> Unit
+) {
     val sinConexion = !conectado && !emergencia
     val color = when {
         emergencia -> Peligro
         sinConexion -> Ambar
+        anomaliaTermica -> Ambar
         else -> Menta
     }
     val pulso = rememberInfiniteTransition(label = "pulso")
@@ -218,8 +231,12 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
         fondo = when {
             emergencia -> Brush.horizontalGradient(
                 listOf(Peligro.copy(alpha = 0.6f), Peligro.copy(alpha = 0.25f)))
-            sinConexion -> Brush.horizontalGradient(
-                listOf(Ambar.copy(alpha = 0.35f), Ambar.copy(alpha = 0.12f)))
+            sinConexion || anomaliaTermica -> Brush.horizontalGradient(
+                listOf(
+                    Ambar.copy(alpha = 0.35f),
+                    Ambar.copy(alpha = 0.12f)
+                )
+            )
             else -> Brush.horizontalGradient(
                 listOf(MentaOscuro, Menta.copy(alpha = 0.35f)))
         },
@@ -230,6 +247,7 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                 when {
                     emergencia -> Icons.Filled.Warning
                     sinConexion -> Icons.Filled.CloudOff
+                    anomaliaTermica -> Icons.Filled.Warning
                     else -> Icons.Filled.VerifiedUser
                 },
                 null, tint = TextoPrincipal, modifier = Modifier
@@ -251,6 +269,7 @@ fun TarjetaProtegida(emergencia: Boolean, conectado: Boolean, onClick: () -> Uni
                     when {
                         emergencia -> "Revisa el estado del sistema"
                         sinConexion -> "Revisa la conexión"
+                        anomaliaTermica -> "Comportamiento térmico inusual"
                         else -> "Todo en orden"
                     },
                     if (emergencia) TextoPrincipal else color
@@ -512,6 +531,26 @@ fun TarjetaUltimaAlerta(estado: EstadoSistema, onVerAlertas: () -> Unit) {
 fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
     val conectado = estado.dispositivoConectado
 
+    val analisisDisponible = estado.analisisTermicoDisponible
+    val resultadoML = estado.resultadoAnomalia
+
+    val textoAnalisis = when {
+        !conectado -> "Análisis no disponible"
+        !analisisDisponible -> "Esperando análisis actualizado"
+        resultadoML?.anomalia == true ->
+            "Comportamiento térmico inusual"
+        resultadoML?.anomalia == false ->
+            "Comportamiento térmico habitual"
+        else -> "Análisis no disponible"
+    }
+
+    val colorAnalisis = when {
+        !analisisDisponible -> TextoSecundario
+        resultadoML?.anomalia == true -> Ambar
+        resultadoML?.anomalia == false -> Menta
+        else -> TextoSecundario
+    }
+
     val (textoSala, colorSala) = if (conectado) {
         estadoTemp(estado.tempSala, estado.tempAlerta)
     } else {
@@ -563,6 +602,13 @@ fun HojaEstadoSistema(estado: EstadoSistema, onCerrar: () -> Unit) {
                     "%.1f °C · %s".format(Locale.US, estado.tempTablero, textoTablero)
                 else "Sin conexión",
                 colorTablero
+            )
+
+            FilaEstado(
+                Icons.Filled.Psychology,
+                "Análisis inteligente",
+                textoAnalisis,
+                colorAnalisis
             )
 
             FilaEstado(

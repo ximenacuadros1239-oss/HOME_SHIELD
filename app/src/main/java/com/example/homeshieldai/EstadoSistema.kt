@@ -41,6 +41,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import com.example.homeshieldai.data.remote.model.AlertaDto
 import java.time.Instant
+import com.example.homeshieldai.data.remote.model.AnomaliaDto
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -93,6 +94,24 @@ class EstadoSistema : ViewModel() {
 
     var estadisticasDisponibles by mutableStateOf(false)
         private set
+
+    // ---------- Machine Learning ----------
+
+    var resultadoAnomalia by mutableStateOf<AnomaliaDto?>(null)
+        private set
+
+    val analisisTermicoDisponible: Boolean
+        get() {
+            val resultado = resultadoAnomalia ?: return false
+            val fecha = resultado.fecha ?: return false
+
+            val fechaMs = runCatching {
+                Instant.parse(fecha).toEpochMilli()
+            }.getOrNull() ?: return false
+
+            return dispositivoConectado &&
+                    ahora - fechaMs in 0L..30_000L
+        }
 
     val historialConsumo = mutableStateListOf<ConsumoDiarioDto>()
     val historialPorHoras = mutableStateListOf<ConsumoHoraDto>()
@@ -396,11 +415,52 @@ class EstadoSistema : ViewModel() {
         alertas.sortByDescending { it.ts }
     }
 
+    private fun recibirAnomalia(resultado: AnomaliaDto?) {
+
+        if (resultado == null) {
+            resultadoAnomalia = null
+            return
+        }
+
+        val distancia = resultado.distancia
+        val umbral = resultado.umbral
+
+        val valido =
+            resultado.algoritmo.equals(
+                "Mahalanobis",
+                ignoreCase = true
+            ) &&
+                    resultado.anomalia != null &&
+                    resultado.ambiente?.isFinite() == true &&
+                    resultado.tablero?.isFinite() == true &&
+                    distancia != null &&
+                    distancia.isFinite() &&
+                    distancia >= 0.0 &&
+                    umbral != null &&
+                    umbral.isFinite() &&
+                    umbral > 0.0 &&
+                    (resultado.muestras ?: 0) > 0 &&
+                    runCatching {
+                        Instant.parse(resultado.fecha ?: "")
+                    }.isSuccess
+
+        if (!valido) {
+            resultadoAnomalia = null
+            return
+        }
+
+        if (resultadoAnomalia == resultado) return
+
+        resultadoAnomalia = resultado
+
+    }
+
     fun recibirMediciones(respuesta: HomeShieldResponse) {
         if (!respuesta.success) return
 
         recibirEstadisticas(respuesta)
         recibirConsumoPorHoras(respuesta)
+        recibirAnomalia(respuesta.anomalias)
 
         if (!respuesta.disponible) return
 
