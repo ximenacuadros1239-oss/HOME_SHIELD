@@ -36,6 +36,9 @@ import kotlin.random.Random
 import androidx.lifecycle.ViewModel
 import com.example.homeshieldai.data.remote.model.HomeShieldResponse
 import com.example.homeshieldai.data.remote.model.ConsumoDiarioDto
+import com.example.homeshieldai.data.remote.model.ConsumoHoraDto
+import java.time.LocalDate
+import java.time.ZoneId
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -90,6 +93,7 @@ class EstadoSistema : ViewModel() {
         private set
 
     val historialConsumo = mutableStateListOf<ConsumoDiarioDto>()
+    val historialPorHoras = mutableStateListOf<ConsumoHoraDto>()
 
     private var ultimaFechaEstadisticas: String? = null
     var emergencia by mutableStateOf(false)
@@ -219,6 +223,49 @@ class EstadoSistema : ViewModel() {
         agregar(histPotencia, potencia)
     }
 
+    private fun recibirConsumoPorHoras(
+        respuesta: HomeShieldResponse
+    ) {
+        val consumo = respuesta.consumoPorHoras
+
+        val hoy = LocalDate.now(
+            ZoneId.of("America/Lima")
+        ).toString()
+
+        if (consumo == null || consumo.fecha != hoy) {
+            historialPorHoras.clear()
+            return
+        }
+
+        val registros = consumo.historial.orEmpty()
+            .filter {
+                it.hora in listOf(0, 4, 8, 12, 16, 20)
+            }
+            .map {
+                it.copy(
+                    energia = it.energia?.takeIf { valor ->
+                        valor.isFinite() &&
+                                valor >= 0.0 &&
+                                (it.registros ?: 0) > 0
+                    }
+                )
+            }
+            .distinctBy { it.hora }
+            .sortedBy { it.hora }
+
+        if (historialPorHoras.toList() != registros) {
+            historialPorHoras.clear()
+            historialPorHoras.addAll(registros)
+
+            android.util.Log.d(
+                "HomeShieldHoras",
+                historialPorHoras.joinToString(" | ") {
+                    "${it.hora}h: ${it.energia} kWh"
+                }
+            )
+        }
+    }
+
     private fun recibirEstadisticas(
         respuesta: HomeShieldResponse
     ) {
@@ -272,6 +319,7 @@ class EstadoSistema : ViewModel() {
         if (!respuesta.success) return
 
         recibirEstadisticas(respuesta)
+        recibirConsumoPorHoras(respuesta)
 
         if (!respuesta.disponible) return
 

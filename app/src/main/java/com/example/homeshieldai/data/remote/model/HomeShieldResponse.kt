@@ -8,7 +8,8 @@ data class HomeShieldResponse(
     val datos: DatosSensoresDto? = null,
     val anomalias: AnomaliaDto? = null,
     val predicciones: PrediccionDto? = null,
-    val estadisticas: EstadisticasConsumoDto? = null
+    val estadisticas: EstadisticasConsumoDto? = null,
+    val consumoPorHoras: ConsumoPorHorasDto? = null
 )
 
 // Mediciones y estado del sistema
@@ -84,6 +85,18 @@ data class EstadisticasConsumoDto(
 
 data class ConsumoDiarioDto(
     val fecha: String? = null,
+    val energia: Double? = null,
+    val registros: Int? = null
+)
+
+data class ConsumoPorHorasDto(
+    val fecha: String? = null,
+    val modo: String? = null,
+    val historial: List<ConsumoHoraDto>? = null
+)
+
+data class ConsumoHoraDto(
+    val hora: Int? = null,
     val energia: Double? = null,
     val registros: Int? = null
 )

@@ -27,37 +27,134 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.homeshieldai.ui.theme.*
 import java.util.Locale
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class Periodo(
     val nombre: String,
     val tituloGrafico: String,
     val etiquetas: List<String>,
-    val valores: List<Double>
+    val valores: List<Double?>
 )
 
 val periodos = listOf(
-    Periodo("Día", "Gasto por horas (S/)",
+    Periodo(
+        "Día",
+        "Gasto por horas (S/)",
         listOf("0h", "4h", "8h", "12h", "16h", "20h"),
-        listOf(0.1, 0.2, 0.4, 0.6, 0.5, 0.3)),
-    Periodo("Semana", "Gasto diario (S/)",
-        listOf("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"),
-        listOf(1.8, 2.0, 2.4, 2.1, 1.7, 2.9, 2.3)),
-    Periodo("Mes", "Gasto semanal (S/)",
-        listOf("Sem 1", "Sem 2", "Sem 3", "Sem 4"),
-        listOf(15.9, 16.4, 16.1, 16.6))
+        emptyList()
+    ),
+    Periodo(
+        "Semana",
+        "Gasto diario (S/)",
+        emptyList(),
+        emptyList()
+    ),
+    Periodo(
+        "Mes",
+        "Gasto semanal (S/)",
+        emptyList(),
+        emptyList()
+    )
 )
 
 private fun soles(v: Float) = "S/ " + "%.2f".format(Locale.US, v)
 
+private fun obtenerPeriodo(
+    seleccionado: Int,
+    estado: EstadoSistema
+): Periodo {
+
+    val hoy = LocalDate.now(
+        ZoneId.of("America/Lima")
+    )
+
+    fun calcularCosto(energia: Double?): Double? {
+        return energia?.let {
+            it * estado.tarifa * (1 + estado.igv)
+        }
+    }
+
+    val historial = estado.historialConsumo.toList()
+
+    return when (seleccionado) {
+
+        0 -> {
+            val horas = listOf(0, 4, 8, 12, 16, 20)
+
+            periodos[0].copy(
+                valores = horas.map { hora ->
+                    calcularCosto(
+                        estado.historialPorHoras
+                            .find { it.hora == hora }
+                            ?.energia
+                    )
+                }
+            )
+        }
+
+        1 -> {
+            val fechas = (6 downTo 0).map {
+                hoy.minusDays(it.toLong())
+            }
+
+            periodos[1].copy(
+                etiquetas = fechas.map {
+                    "${it.dayOfMonth}/${it.monthValue}"
+                },
+                valores = fechas.map { fecha ->
+                    calcularCosto(
+                        historial.find {
+                            it.fecha == fecha.toString()
+                        }?.energia
+                    )
+                }
+            )
+        }
+
+        else -> {
+            val semanas = (1..5).map { semana ->
+                historial.filter { registro ->
+                    val fecha = runCatching {
+                        LocalDate.parse(registro.fecha)
+                    }.getOrNull()
+
+                    fecha != null &&
+                            fecha.year == hoy.year &&
+                            fecha.month == hoy.month &&
+                            !fecha.isAfter(hoy) &&
+                            ((fecha.dayOfMonth - 1) / 7 + 1) == semana
+                }
+            }
+
+            periodos[2].copy(
+                etiquetas = (1..5).map { "Sem $it" },
+                valores = semanas.map { registros ->
+                    val energias = registros.mapNotNull {
+                        it.energia
+                    }
+
+                    if (energias.isEmpty()) null
+                    else calcularCosto(energias.sum())
+                }
+            )
+        }
+    }
+}
+
 @Composable
 fun PantallaConsumo(estado: EstadoSistema) {
     var seleccionado by remember { mutableIntStateOf(2) }
-    val periodo = periodos[seleccionado]
+    val periodo = obtenerPeriodo(seleccionado, estado)
 
     val gasto = when (seleccionado) {
         0 -> estado.gastoHoy.toDouble()
-        1 -> estado.gastoMes * 7.0 / 30.0
+            .takeIf { estado.estadisticasDisponibles }
+
+        1 -> estado.gastoSemana?.toDouble()
+
         else -> estado.gastoMes.toDouble()
+            .takeIf { estado.estadisticasDisponibles }
     }
     val limite = when (seleccionado) {
         0 -> estado.presupuesto / 30.0
@@ -81,7 +178,12 @@ fun PantallaConsumo(estado: EstadoSistema) {
             MiniDato(Icons.Filled.Bolt, "%.1f kWh".format(Locale.US, estado.energiaMes),
                 "Este mes", Modifier.weight(1f))
             MiniDato(Icons.Filled.CalendarToday, soles(estado.gastoHoy), "Hoy", Modifier.weight(1f))
-            MiniDato(Icons.Filled.CalendarMonth, "S/ 1.95", "Ayer", Modifier.weight(1f))
+            MiniDato(
+                Icons.Filled.CalendarMonth,
+                estado.gastoAyer?.let { soles(it) } ?: "—",
+                "Ayer",
+                Modifier.weight(1f)
+            )
         }
 
         GraficoBarras(periodo.tituloGrafico, periodo.etiquetas, periodo.valores)
@@ -107,7 +209,7 @@ fun PantallaConsumo(estado: EstadoSistema) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Estimación con tu consumo medido. Tu recibo puede incluir otros cargos.",
+                "Estimación basada en el consumo simulado registrado y tu tarifa eléctrica.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario
             )
@@ -165,8 +267,12 @@ fun Pestanas(seleccionado: Int, onSeleccionar: (Int) -> Unit) {
 }
 
 @Composable
-fun DialPresupuesto(gasto: Double, limite: Double) {
-    val porcentaje = (gasto / limite).toFloat().coerceIn(0f, 1f)
+fun DialPresupuesto(gasto: Double?, limite: Double) {
+    val porcentaje = if (gasto != null && limite > 0) {
+        (gasto / limite).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     val animado by animateFloatAsState(porcentaje, tween(800), label = "dial")
     val colorPista = SuperficieAlta
     val colorFin = if (porcentaje >= 1f) Peligro else if (porcentaje >= 0.85f) Ambar else Menta
@@ -192,7 +298,9 @@ fun DialPresupuesto(gasto: Double, limite: Double) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Filled.AccountBalanceWallet, null, tint = Menta)
             Text(
-                "S/ " + "%.2f".format(Locale.US, gasto),
+                gasto?.let {
+                    "S/ " + "%.2f".format(Locale.US, it)
+                } ?: "—",
                 style = MaterialTheme.typography.displayLarge.copy(fontSize = 34.sp)
             )
             Text(
@@ -202,20 +310,32 @@ fun DialPresupuesto(gasto: Double, limite: Double) {
             )
         }
     }
-    val restante = limite - gasto
-    Text(
-        if (restante >= 0)
-            "Te quedan S/ %.2f de tu presupuesto".format(Locale.US, restante)
-        else
-            "Superaste tu presupuesto por S/ %.2f".format(Locale.US, -restante),
-        style = MaterialTheme.typography.labelLarge,
-        color = colorFin
-    )
-    Text(
-        "Usaste el ${(gasto / limite * 100).toInt()} % de lo que planeaste gastar",
-        style = MaterialTheme.typography.bodyMedium,
-        color = TextoSecundario
-    )
+    if (gasto != null && limite > 0) {
+        val restante = limite - gasto
+
+        Text(
+            if (restante >= 0)
+                "Te quedan S/ %.2f de tu presupuesto"
+                    .format(Locale.US, restante)
+            else
+                "Superaste tu presupuesto por S/ %.2f"
+                    .format(Locale.US, -restante),
+            style = MaterialTheme.typography.labelLarge,
+            color = colorFin
+        )
+
+        Text(
+            "Usaste el ${(gasto / limite * 100).toInt()} % de lo que planeaste gastar",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextoSecundario
+        )
+    } else {
+        Text(
+            "Información no disponible",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextoSecundario
+        )
+    }
 }
 
 @Composable
@@ -237,8 +357,14 @@ fun MiniDato(icono: ImageVector, valor: String, etiqueta: String, modifier: Modi
 }
 
 @Composable
-fun GraficoBarras(titulo: String, etiquetas: List<String>, valores: List<Double>) {
-    val maximo = valores.max()
+fun GraficoBarras(
+    titulo: String,
+    etiquetas: List<String>,
+    valores: List<Double?>
+) {
+    val maximo = (
+            valores.filterNotNull().maxOrNull() ?: 0.0
+            ).coerceAtLeast(0.000001)
     TarjetaVidrio(modifier = Modifier.fillMaxWidth()) {
         Text(titulo, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(12.dp))
@@ -254,14 +380,14 @@ fun GraficoBarras(titulo: String, etiquetas: List<String>, valores: List<Double>
                     verticalArrangement = Arrangement.Bottom
                 ) {
                     Text(
-                        "%.1f".format(Locale.US, v),
+                        v?.let { "%.2f".format(Locale.US, it) } ?: "—",
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp)
                     )
                     Spacer(Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
                             .width(18.dp)
-                            .height((90 * (v / maximo)).dp)
+                            .height((90 * ((v ?: 0.0) / maximo)).dp)
                             .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                             .background(Brush.verticalGradient(listOf(Menta, MentaOscuro)))
                     )
