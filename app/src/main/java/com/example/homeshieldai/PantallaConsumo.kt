@@ -213,6 +213,73 @@ fun PantallaConsumo(estado: EstadoSistema) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextoSecundario
             )
+            HorizontalDivider(
+                color = Borde,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.TrendingUp,
+                    contentDescription = null,
+                    tint = Menta
+                )
+
+                Text(
+                    "Proyección inteligente",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            val prediccion = estado.resultadoPrediccion
+            val consumoProyectado = prediccion?.consumoMes
+
+            if (consumoProyectado != null) {
+
+                val costoProyectado =
+                    consumoProyectado * estado.tarifa *
+                            (1 + estado.igv)
+
+                FilaCosto(
+                    "Consumo en 30 días",
+                    "%.2f kWh".format(Locale.US, consumoProyectado)
+                )
+
+                FilaCosto(
+                    "Costo de energía proyectado",
+                    "S/ %.2f".format(Locale.US, costoProyectado)
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    "Proyección mediante regresión lineal basada " +
+                            "en el historial de consumo simulado. " +
+                            "No incluye cargos fijos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextoSecundario
+                )
+
+                if (!estado.dispositivoConectado) {
+                    Text(
+                        "Última proyección recibida",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Ambar
+                    )
+                }
+
+            } else {
+                Text(
+                    "Proyección no disponible",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextoSecundario
+                )
+            }
         }
 
         // ----- Tarifa -----

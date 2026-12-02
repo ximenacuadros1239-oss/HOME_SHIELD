@@ -42,6 +42,7 @@ import java.time.ZoneId
 import com.example.homeshieldai.data.remote.model.AlertaDto
 import java.time.Instant
 import com.example.homeshieldai.data.remote.model.AnomaliaDto
+import com.example.homeshieldai.data.remote.model.PrediccionDto
 
 fun formatoFecha(ts: Long): String {
     val hoy = Calendar.getInstance()
@@ -98,6 +99,9 @@ class EstadoSistema : ViewModel() {
     // ---------- Machine Learning ----------
 
     var resultadoAnomalia by mutableStateOf<AnomaliaDto?>(null)
+        private set
+
+    var resultadoPrediccion by mutableStateOf<PrediccionDto?>(null)
         private set
 
     val analisisTermicoDisponible: Boolean
@@ -455,12 +459,24 @@ class EstadoSistema : ViewModel() {
 
     }
 
+    private fun recibirPrediccion(resultado: PrediccionDto?) {
+        resultadoPrediccion = resultado?.takeIf {
+            it.consumoMes?.isFinite() == true &&
+                    it.consumoMes >= 0 &&
+                    it.costoMes?.isFinite() == true &&
+                    it.costoMes >= 0 &&
+                    (it.muestras ?: 0) > 0 &&
+                    it.modo == "CONSUMO_SIMULADO"
+        }
+    }
+
     fun recibirMediciones(respuesta: HomeShieldResponse) {
         if (!respuesta.success) return
 
         recibirEstadisticas(respuesta)
         recibirConsumoPorHoras(respuesta)
         recibirAnomalia(respuesta.anomalias)
+        recibirPrediccion(respuesta.predicciones)
 
         if (!respuesta.disponible) return
 
